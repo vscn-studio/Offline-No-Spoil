@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="OfflineNoSpoil/OfflineNoSpoil.csproj" />
+  <Project Path="OfflineNoSpoil.Tests/OfflineNoSpoil.Tests.csproj" />
+</Solution>

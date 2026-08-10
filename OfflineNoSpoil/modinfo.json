@@ -1,0 +1,17 @@
+{
+  "$schema": "https://moddbcdn.vintagestory.at/schema/modinfo.latest.json",
+  "type": "Code",
+  "modid": "offlinenospoil",
+  "name": "Offline No Spoil",
+  "authors": [
+    "VSCN-Studio"
+  ],
+  "description": "Safely preserves perishable food in offline player inventories and owned storage containers.",
+  "version": "1.0.0",
+  "side": "Server",
+  "requiredOnClient": false,
+  "requiredOnServer": true,
+  "dependencies": {
+    "game": "1.22.0"
+  }
+}

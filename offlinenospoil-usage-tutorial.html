@@ -1,0 +1,482 @@
+<main class="page-background" style="display: block!important; width: 100%; min-width: 0; min-height: 0; box-sizing: border-box; padding: 24px; background: transparent;">
+<div class="columns" style="display: block!important; width: 100%; max-width: 1540px; margin: 0 auto; box-sizing: border-box; overflow: hidden;">
+<div class="column-zh" style="float: left; width: calc(50% - 12px); margin-right: 24px; display: block!important; box-sizing: border-box; background: #fff; border: 1px solid #cbd3da; border-radius: 12px; padding: 28px; overflow: hidden; box-shadow: 0 3px 12px rgba(32,37,43,.08);">
+<article class="language" lang="zh-CN">
+<p><strong>Offline No Spoil</strong> 是由 <code>VSCN-Studio</code> 开发的 Vintage Story 纯服务端模组。它可以在玩家离线期间保护快捷栏、背包和玩家放置的储物容器中的易腐物品，并通过分批队列与处理上限控制服务器负载。</p>
+<div style="border-left: 4px solid #2f6f9f; padding: 8px 12px; margin: 12px 0; background-color: #f5f9fc;">
+<p style="margin: 0;"><strong>纯服务端说明：</strong>玩家客户端不需要下载或安装本模组，也不会增加客户端资源包或界面。</p>
+</div>
+<h2>功能如何生效</h2>
+<h3>玩家快捷栏与背包</h3>
+<p>&nbsp;</p>
+<p>玩家断线后，模组按游戏内日历记录离线时长。玩家下次完全进入服务器时，快捷栏和背包中的非空槽位会被放入处理队列，逐批跳过应受保护的腐败进度。物品属性 <code>contents</code> 中的嵌套食物也会递归处理。</p>
+<p>保护只针对腐败转换。风干、腌制、成熟、融化、硬化以及机器加工仍按原有规则运行。</p>
+<h3>玩家放置的储物容器</h3>
+<p>&nbsp;</p>
+<p>方块代码符合 <code>ContainerBlockCodePatterns</code> 时，模组会在玩家放置容器时记录所有者。容器之后按以下规则运行：</p>
+<table style="border-collapse: collapse; width: 100%;" border="1">
+<thead>
+<tr>
+<th style="padding: 6px 8px; text-align: left;">状态</th>
+<th style="padding: 6px 8px; text-align: left;">腐败行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;">所有者在线</td>
+<td style="padding: 6px 8px; vertical-align: top;">正常腐败</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;">所有者离线，且无人使用容器</td>
+<td style="padding: 6px 8px; vertical-align: top;">按 <code>ContainerSpoilMultiplier</code> 暂停或减速</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;">所有者离线，其他在线玩家打开容器</td>
+<td style="padding: 6px 8px; vertical-align: top;">打开期间正常腐败</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;">访客关闭容器或断线</td>
+<td style="padding: 6px 8px; vertical-align: top;">重新按离线保护倍率运行</td>
+</tr>
+</tbody>
+</table>
+<div style="border-left: 4px solid #e6a700; padding: 8px 12px; margin: 12px 0; background-color: #fffaf0;">
+<p style="margin: 0;"><strong>首次安装边界：</strong>模组不会猜测安装前已有容器的所有者。旧容器需要由玩家拆除并重新放置后才能获得所有者和离线保护。模组也不能补偿安装前未记录的玩家离线时段。</p>
+</div>
+<h2>理解腐败倍率</h2>
+<p>&nbsp;</p>
+<table style="border-collapse: collapse; width: 100%;" border="1">
+<thead>
+<tr>
+<th style="padding: 6px 8px; text-align: left;">倍率</th>
+<th style="padding: 6px 8px; text-align: left;">效果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>0</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">完全跳过受保护离线时段的腐败进度</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>0.5</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">受保护离线时段只计算 50% 的腐败进度</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>1</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">不跳过腐败，相当于关闭该部分保护</td>
+</tr>
+</tbody>
+</table>
+<p>倍率范围为 <code>0</code> 到 <code>1</code>。它只调整离线保护时段，不替代食物、地窖或其他模组已有的环境倍率。</p>
+<h2>默认配置</h2>
+<p>首次启动会生成完整配置。下面的内容可用于核对字段，正式服务器建议先保留默认安全预算。</p>
+<pre style="white-space: pre-wrap; padding: 12px; margin: 12px 0; background-color: #f6f6f6; border: 1px solid #d9d9d9;"><code>{
+  "Enabled": true,
+  "ProtectPlayerInventory": true,
+  "ProtectPlacedContainers": true,
+  "PlayerInventorySpoilMultiplier": 0.0,
+  "ContainerSpoilMultiplier": 0.0,
+  "MaxPlayerSkippedHours": null,
+  "MaxContainerSkippedHours": null,
+  "MaxPlayerSlotsPerTick": 64,
+  "MaxPlayerSlotsPerSession": 512,
+  "MaxContainerSlotsPerTick": 256,
+  "MaxSlotsPerContainer": 256,
+  "MaxNestedDepth": 8,
+  "MaxNestedStacksPerSlot": 256,
+  "MaxPendingContainerJobs": 20000,
+  "MaxOwnerContainersScheduledPerEvent": 2048,
+  "PlayerInventoryClasses": [
+    "hotbar",
+    "backpack"
+  ],
+  "ContainerBlockCodePatterns": [
+    "game:chest-*",
+    "game:trunk-*",
+    "game:crate*",
+    "game:barrel*",
+    "game:storagevessel-*",
+    "game:stationarybasket-*",
+    "game:shelf-*",
+    "game:bookshelf*",
+    "game:displaycase-*",
+    "game:talldisplaycase-*",
+    "game:scrollrack*",
+    "game:woodbucket*",
+    "chiseltools:chiseledchest-*",
+    "chiseltools:chiseledstoragevessel-*",
+    "chiseltools:chiseledbarrel*",
+    "chiseltools:chiseledshelf-*"
+  ]
+}</code></pre>
+<h2>配置字段说明</h2>
+<h3>功能与补偿范围</h3>
+<p>&nbsp;</p>
+<table style="border-collapse: collapse; width: 100%;" border="1">
+<thead>
+<tr>
+<th style="padding: 6px 8px; text-align: left;">字段</th>
+<th style="padding: 6px 8px; text-align: left;">默认值</th>
+<th style="padding: 6px 8px; text-align: left;">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>Enabled</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>true</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">模组功能总开关。</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>ProtectPlayerInventory</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>true</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">保护玩家离线期间的快捷栏和背包。</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>ProtectPlacedContainers</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>true</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">保护由玩家放置且符合匹配规则的容器。</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>PlayerInventorySpoilMultiplier</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>0</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">玩家离线库存的腐败倍率，范围 <code>0</code> 到 <code>1</code>。</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>ContainerSpoilMultiplier</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>0</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">所有者离线且无人使用时的容器腐败倍率。</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerSkippedHours</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>null</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">单次玩家库存最多跳过的游戏小时数；<code>null</code> 表示不限制。</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxContainerSkippedHours</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>null</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">单次容器最多跳过的游戏小时数；<code>null</code> 表示不限制。</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>PlayerInventoryClasses</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>hotbar</code>、<code>backpack</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">需要保护的玩家库存类型。不了解内部库存名称时不要添加其他值。</td>
+</tr>
+</tbody>
+</table>
+<h3>服务器安全预算</h3>
+<p>&nbsp;</p>
+<table style="border-collapse: collapse; width: 100%;" border="1">
+<thead>
+<tr>
+<th style="padding: 6px 8px; text-align: left;">字段</th>
+<th style="padding: 6px 8px; text-align: left;">默认值</th>
+<th style="padding: 6px 8px; text-align: left;">用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerSlotsPerTick</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>64</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">每个 50 ms 调度周期最多处理的玩家槽位数。</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerSlotsPerSession</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>512</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">一个玩家每次上线最多加入队列的槽位数。</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxContainerSlotsPerTick</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>256</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">每个调度周期可处理的容器槽位成本。</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxSlotsPerContainer</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>256</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">单容器槽位硬上限；超过上限的受影响容器会冻结腐败并记录一次警告。</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxNestedDepth</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>8</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">嵌套 <code>contents</code> 的最大递归深度。</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxNestedStacksPerSlot</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>256</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">单个根槽位最多检查的嵌套物品数。</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxPendingContainerJobs</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>20000</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">容器待处理队列最大长度。</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxOwnerContainersScheduledPerEvent</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>2048</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">一次上线或断线事件最多调度的所属容器数。</td>
+</tr>
+</tbody>
+</table>
+<div style="border-left: 4px solid #e03e2d; padding: 8px 12px; margin: 12px 0; background-color: #fff5f5;">
+<p style="margin: 0;"><strong>性能提醒：</strong>不要为了追求更快补偿而一次性大幅提高所有预算。默认值用于把工作分散到多个 tick；提高数值前应先在测试世界观察 tick 时间和队列警告。</p>
+</div>
+<h2>添加其他模组的容器</h2>
+<p>&nbsp;</p>
+<p><code>ContainerBlockCodePatterns</code> 使用完整方块代码进行匹配，支持 <code>*</code> 和 <code>?</code>，且不区分大小写。</p>
+<pre style="white-space: pre-wrap; padding: 12px; margin: 12px 0; background-color: #f6f6f6; border: 1px solid #d9d9d9;"><code>"ContainerBlockCodePatterns": [
+  "game:chest-*",
+  "examplemod:foodstorage-*"
+]</code></pre>
+<ul>
+<li><code>*</code> 可以匹配任意长度字符，例如材质或朝向变体。</li>
+<li><code>?</code> 只匹配一个字符。</li>
+<li>只添加真正用于储物的方块，不要使用单独的 <code>*</code> 或过宽规则匹配所有机器。</li>
+<li>添加规则后重启服务器，并重新放置测试容器以写入所有者。</li>
+</ul>
+</article>
+</div>
+<div class="column-en" style="float: left; width: calc(50% - 12px); display: block!important; box-sizing: border-box; background: #fff; border: 1px solid #cbd3da; border-radius: 12px; padding: 28px; overflow: hidden; box-shadow: 0 3px 12px rgba(32,37,43,.08);">
+<article class="language" lang="en">
+<p><strong>Offline No Spoil</strong> is a server-side-only Vintage Story mod by <code>VSCN-Studio</code>. It protects perishable items in player hotbars, backpacks, and player-placed storage while owners are offline. Batched queues and processing limits keep server load bounded.</p>
+<div style="border-left: 4px solid #2f6f9f; padding: 8px 12px; margin: 12px 0; background-color: #f5f9fc;">
+<p style="margin: 0;"><strong>Server-side only:</strong> players do not need to download or install this mod, and it adds no client resource pack or interface.</p>
+</div>
+<h2>How protection works</h2>
+<h3>Player hotbar and backpack</h3>
+<p>&nbsp;</p>
+<p>After a player disconnects, the mod records the offline duration using the in-game calendar. When the player fully rejoins the server, non-empty hotbar and backpack slots are placed in a processing queue, and the protected portion of spoilage is skipped in batches. Nested food in the item <code>contents</code> attribute is also processed recursively.</p>
+<p>Protection applies only to spoilage conversion. Drying, curing, ripening, melting, hardening, and machine processing continue to follow their original rules.</p>
+<h3>Player-placed storage containers</h3>
+<p>&nbsp;</p>
+<p>When a block code matches <code>ContainerBlockCodePatterns</code>, the mod records the owner when a player places the container. The container then follows these rules:</p>
+<table style="border-collapse: collapse; width: 100%;" border="1">
+<thead>
+<tr>
+<th style="padding: 6px 8px; text-align: left;">Status</th>
+<th style="padding: 6px 8px; text-align: left;">Spoilage behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;">Owner online</td>
+<td style="padding: 6px 8px; vertical-align: top;">Spoils normally</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;">Owner offline, and nobody uses the container</td>
+<td style="padding: 6px 8px; vertical-align: top;">Paused or slowed according to <code>ContainerSpoilMultiplier</code></td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;">Owner offline, another online player opens the container</td>
+<td style="padding: 6px 8px; vertical-align: top;">Spoils normally while open</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;">Visitor closes the container or disconnects</td>
+<td style="padding: 6px 8px; vertical-align: top;">Runs again using the offline protection multiplier</td>
+</tr>
+</tbody>
+</table>
+<div style="border-left: 4px solid #e6a700; padding: 8px 12px; margin: 12px 0; background-color: #fffaf0;">
+<p style="margin: 0;"><strong>First-installation boundary:</strong> the mod does not guess the owners of containers that already existed before installation. Existing containers must be broken and placed again by a player before they receive an owner and offline protection. The mod also cannot compensate for player offline periods that were not recorded before installation.</p>
+</div>
+<h2>Understanding spoilage multipliers</h2>
+<p>&nbsp;</p>
+<table style="border-collapse: collapse; width: 100%;" border="1">
+<thead>
+<tr>
+<th style="padding: 6px 8px; text-align: left;">Multiplier</th>
+<th style="padding: 6px 8px; text-align: left;">Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>0</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Skip all spoilage progress during the protected offline period</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>0.5</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Count only 50% of spoilage progress during the protected offline period</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>1</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Do not skip spoilage, effectively disabling this part of protection</td>
+</tr>
+</tbody>
+</table>
+<p>Values range from <code>0</code> to <code>1</code>. They adjust only the offline protection period and do not replace food, cellar, or environmental multipliers provided by other mods.</p>
+<h2>Default configuration</h2>
+<p>The complete configuration is generated on first startup. Use the content below to verify the fields; on production servers, keep the default safety budgets until they have been tested.</p>
+<pre style="white-space: pre-wrap; padding: 12px; margin: 12px 0; background-color: #f6f6f6; border: 1px solid #d9d9d9;"><code>{
+  "Enabled": true,
+  "ProtectPlayerInventory": true,
+  "ProtectPlacedContainers": true,
+  "PlayerInventorySpoilMultiplier": 0.0,
+  "ContainerSpoilMultiplier": 0.0,
+  "MaxPlayerSkippedHours": null,
+  "MaxContainerSkippedHours": null,
+  "MaxPlayerSlotsPerTick": 64,
+  "MaxPlayerSlotsPerSession": 512,
+  "MaxContainerSlotsPerTick": 256,
+  "MaxSlotsPerContainer": 256,
+  "MaxNestedDepth": 8,
+  "MaxNestedStacksPerSlot": 256,
+  "MaxPendingContainerJobs": 20000,
+  "MaxOwnerContainersScheduledPerEvent": 2048,
+  "PlayerInventoryClasses": [
+    "hotbar",
+    "backpack"
+  ],
+  "ContainerBlockCodePatterns": [
+    "game:chest-*",
+    "game:trunk-*",
+    "game:crate*",
+    "game:barrel*",
+    "game:storagevessel-*",
+    "game:stationarybasket-*",
+    "game:shelf-*",
+    "game:bookshelf*",
+    "game:displaycase-*",
+    "game:talldisplaycase-*",
+    "game:scrollrack*",
+    "game:woodbucket*",
+    "chiseltools:chiseledchest-*",
+    "chiseltools:chiseledstoragevessel-*",
+    "chiseltools:chiseledbarrel*",
+    "chiseltools:chiseledshelf-*"
+  ]
+}</code></pre>
+<h2>Configuration field descriptions</h2>
+<h3>Features and compensation scope</h3>
+<p>&nbsp;</p>
+<table style="border-collapse: collapse; width: 100%;" border="1">
+<thead>
+<tr>
+<th style="padding: 6px 8px; text-align: left;">Field</th>
+<th style="padding: 6px 8px; text-align: left;">Default</th>
+<th style="padding: 6px 8px; text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>Enabled</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>true</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Master switch for the mod.</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>ProtectPlayerInventory</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>true</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Protects the hotbar and backpack while the player is offline.</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>ProtectPlacedContainers</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>true</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Protects player-placed containers that match the configured patterns.</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>PlayerInventorySpoilMultiplier</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>0</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Spoilage multiplier for the player's offline inventory, from <code>0</code> to <code>1</code>.</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>ContainerSpoilMultiplier</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>0</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Container spoilage multiplier while the owner is offline and nobody is using it.</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerSkippedHours</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>null</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Maximum in-game hours to skip for a player's inventory in one session; <code>null</code> means unlimited.</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxContainerSkippedHours</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>null</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Maximum in-game hours to skip for a container in one session; <code>null</code> means unlimited.</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>PlayerInventoryClasses</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>hotbar</code>, <code>backpack</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Player inventory types to protect. Do not add other values unless you know the internal inventory names.</td>
+</tr>
+</tbody>
+</table>
+<h3>Server safety budgets</h3>
+<p>&nbsp;</p>
+<table style="border-collapse: collapse; width: 100%;" border="1">
+<thead>
+<tr>
+<th style="padding: 6px 8px; text-align: left;">Field</th>
+<th style="padding: 6px 8px; text-align: left;">Default</th>
+<th style="padding: 6px 8px; text-align: left;">Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerSlotsPerTick</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>64</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Maximum player slots processed per 50 ms scheduling cycle.</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerSlotsPerSession</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>512</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Maximum slots queued for one player each time they join.</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxContainerSlotsPerTick</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>256</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Container-slot cost that can be processed per scheduling cycle.</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxSlotsPerContainer</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>256</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Hard slot limit per container; affected containers over the limit freeze spoilage and log one warning.</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxNestedDepth</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>8</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Maximum recursion depth for nested <code>contents</code>.</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxNestedStacksPerSlot</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>256</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Maximum number of nested items checked in one root slot.</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxPendingContainerJobs</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>20000</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Maximum length of the pending container job queue.</td>
+</tr>
+<tr>
+<td style="padding: 6px 8px; vertical-align: top;"><code>MaxOwnerContainersScheduledPerEvent</code></td>
+<td style="padding: 6px 8px; vertical-align: top;"><code>2048</code></td>
+<td style="padding: 6px 8px; vertical-align: top;">Maximum number of owned containers scheduled for one join or disconnect event.</td>
+</tr>
+</tbody>
+</table>
+<div style="border-left: 4px solid #e03e2d; padding: 8px 12px; margin: 12px 0; background-color: #fff5f5;">
+<p style="margin: 0;"><strong>Performance reminder:</strong> do not sharply increase all budgets at once just to speed up compensation. The defaults spread work across multiple ticks; before raising values, observe tick time and queue warnings in a test world.</p>
+</div>
+<h2>Adding containers from other mods</h2>
+<p>&nbsp;</p>
+<p><code>ContainerBlockCodePatterns</code> matches complete block codes, supports <code>*</code> and <code>?</code>, and ignores case.</p>
+<pre style="white-space: pre-wrap; padding: 12px; margin: 12px 0; background-color: #f6f6f6; border: 1px solid #d9d9d9;"><code>"ContainerBlockCodePatterns": [
+  "game:chest-*",
+  "examplemod:foodstorage-*"
+]</code></pre>
+<ul>
+<li><code>*</code> can match any number of characters, such as material or facing variants.</li>
+<li><code>?</code> matches exactly one character.</li>
+<li>Add only blocks genuinely used for storage; do not use a standalone <code>*</code> or an overly broad rule that matches every machine.</li>
+<li>Restart the server after adding a rule, then place a fresh test container to record its owner.</li>
+</ul>
+</article>
+</div>
+</div>
+<div class="support-column" style="width: 100%; max-width: 1540px; box-sizing: border-box; margin: 24px auto 0; padding: 28px; text-align: center; background: #f5f9fc; border: 1px solid #cbd3da; border-radius: 12px; box-shadow: 0 3px 12px rgba(32,37,43,.08);">
+<h2 class="PDq2pG_selectionAnchorContainer" data-section-id="1115p60" data-start="0" data-end="20">Support The Project</h2>
+<p>If this project has been useful to you, please consider supporting the Vintage Story Chinese Forum (Unofficial).</p>
+<p>The community server is approaching its renewal date, and the annual cost of hosting and related services is close to USD 500. As I am currently a student with no full-time job or additional source of income, covering these ongoing expenses has become increasingly difficult.</p>
+<p>Every contribution, no matter the size, helps keep these projects maintained, updated, and freely available for more players and creators in the future.</p>
+<p class="PDq2pG_selectionAnchorContainer" data-start="258" data-end="460" data-imt-p="1">Unfortunately, I still haven't found a more suitable donation platform for international supporters. Donations through Ko-fi have a high chance of causing temporary freezes on my PayPal account.</p>
+<p data-start="467" data-end="735" data-imt-p="1">You can also support me through my local platform, Afdian (Afdian supports PayPal payments, but the funds do not go through my PayPal account). Around 10%&ndash;20% of each donation will be used for platform fees and related expenses (including a 6% platform service fee).</p>
+<p data-start="742" data-end="774" data-imt_insert_failed_reason="same_text"><a class="decorated-link" href="https://afdian.com/a/vscn-studio" target="_new" rel="noopener" data-start="742" data-end="774">https://afdian.com/a/vscn-studio</a></p>
+<div style="text-align: center; padding: 16px 0;"><img style="max-width: 100%; height: auto; border-radius: 16px; box-shadow: rgba(0, 0, 0, 0.08) 0px 4px 12px; display: inline-block;" src="https://vscn.studio/sponsors.svg?lang=en" alt="Sponsors" /></div>
+</div>
+</main>
