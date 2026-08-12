@@ -1,12 +1,12 @@
 <h1>Offline No Spoil</h1>
     <p>Vintage Story server-side offline spoilage protection guide</p>
-    <p>Version 1.2.0 | Mod ID: <code>offlinenospoil</code> | Server-side only | Vintage Story 1.22.0+</p>
+    <p>Version 1.3.0 | Mod ID: <code>offlinenospoil</code> | Server-side only | Vintage Story 1.22.0+</p>
 <div style="border-left: 4px solid #2f6f9f; padding: 8px 12px; margin: 12px 0; background-color: #f5f9fc;"><strong>In short:</strong> offline player hotbars and backpacks are always fully protected. Matching containers are protected according to land-claim permissions or the last opener. The default <code>ContainerSpoilMultiplier</code> is <code>0</code>, so a container in a protected state does not spoil at all.</div>
 
     <h2 id="start">1. Installation and first startup</h2>
     <ol>
       <li>Stop the server and back up the world save and existing mod folder.</li>
-      <li>Put <code>offlinenospoil-1.2.0.zip</code> in the server's <code>VintagestoryData/Mods</code> folder. Do not unzip it, and do not keep both the ZIP and an unpacked duplicate.</li>
+      <li>Put <code>offlinenospoil-1.3.0.zip</code> in the server's <code>VintagestoryData/Mods</code> folder. Do not unzip it, and do not keep both the ZIP and an unpacked duplicate.</li>
       <li>Start the server and confirm that the log contains <code>[OfflineNoSpoil] Loaded.</code>.</li>
       <li>First startup creates <code>VintagestoryData/ModConfig/offlinenospoil.json</code>.</li>
       <li>Edit the configuration as needed, then <strong>restart the server</strong> for the change to take effect.</li>
@@ -20,12 +20,12 @@
     <ol>
       <li><code>Enabled</code> and <code>ProtectPlacedContainers</code> are both <code>true</code>.</li>
       <li>The block code matches at least one entry in <code>ContainerBlockCodePatterns</code>.</li>
-      <li>The container does not exceed slot, policy, or queue safety limits, and no lookup/processing error occurs.</li>
+      <li>The container does not trigger a slot, work, policy, or claim-lookup safety fallback. While work is merely queued or deferred, its live spoilage multiplier still follows the current state.</li>
     </ol>
     <p>Otherwise the game uses normal spoilage rules from Vanilla or other mods. Offline No Spoil changes only spoilage; drying, curing, ripening, melting, hardening, and machine processing are unaffected.</p>
 
     <h3>2.2 Player hotbar and backpack</h3>
-    <p>By default, only <code>hotbar</code> and <code>backpack</code> inventories are handled. After a player disconnects, the mod records in-game calendar time. When that player fully joins again, non-empty slots are processed in batches and their offline spoilage is skipped. Nested food in an item's <code>contents</code> attribute is also processed recursively.</p>
+    <p>By default, only <code>hotbar</code> and <code>backpack</code> inventories are handled. After a player disconnects, the mod records in-game calendar time. When that player fully joins again, non-empty slots are processed in batches and their offline spoilage is skipped. Nested food in an item's <code>contents</code> attribute is also processed recursively. Separate slot and nested-work budgets prevent complex items from consuming one server tick.</p>
     <div style="border-left: 4px solid #e03e2d; padding: 8px 12px; margin: 12px 0; background-color: #fff5f5;"><strong>No historical reconstruction:</strong> the mod can compensate only time it successfully recorded. It cannot reliably restore spoilage from before installation or before a disconnect/protection baseline was recorded.</div>
 
     <h3>2.3 Container categories and subjects</h3>
@@ -54,7 +54,7 @@
     <p>Only the land-claim <code>Use</code> permission counts. A player or group with build/traverse permissions but no <code>Use</code> permission is not a protection subject.</p>
 
     <h3>2.5 Fallback containers and the last opener</h3>
-    <p>Unclaimed, public, overlapping, and unknown-permission containers do not guess an owner. Instead, each container stores its last opener. The last opener is saved with the container, while the shared protection clock is saved with the world.</p>
+    <p>Unclaimed, public, overlapping, and unknown-permission containers do not guess an owner. Instead, each container stores its last opener. The last opener is saved with the container, while the access policy and its accumulated protection clock are saved with the world.</p>
     <ul>
       <li>A container never opened by a player has no subject and spoils normally.</li>
       <li>If the last opener is online, it spoils normally.</li>
@@ -62,6 +62,10 @@
       <li>If the last opener is offline and nobody has it open, the configured multiplier applies.</li>
       <li>Any new player opening it immediately replaces the previous subject.</li>
     </ul>
+
+    <h3>2.6 Policy lifecycle, chunk unloading, and restart</h3>
+    <p>A loaded container binds its access policy, so that policy cannot be reclaimed while it is in use. Once every bound container unloads, an unused policy is reclaimed after <code>AccessPolicyIdleHours</code>, releasing policy and principal-reference capacity. A private claim is read again when its container next loads; a fallback container keeps its last opener.</p>
+    <p>Each policy has a persisted generation. If a policy was reclaimed, trimmed for save-space, or omitted after a save failure, a later policy uses a new baseline. The mod never mixes an old accumulated clock with a new policy. The fallback subject remains on the container, but time omitted with the old policy is not guessed or retroactively compensated.</p>
 
     <h2 id="examples">3. Examples</h2>
     <h3>3.1 A and B use an unclaimed chest</h3>
@@ -102,13 +106,27 @@
   "ContainerSpoilMultiplier": 0.0,
   "MaxContainerSkippedHours": null,
   "MaxPlayerSlotsPerTick": 64,
+  "MaxPlayerWorkPerTick": 1024,
   "MaxPlayerSlotsPerSession": 512,
   "MaxContainerSlotsPerTick": 256,
+  "MaxContainerWorkPerTick": 4096,
   "MaxSlotsPerContainer": 256,
   "MaxNestedDepth": 8,
   "MaxNestedStacksPerSlot": 256,
   "MaxPendingContainerJobs": 20000,
+  "MaxDeferredContainerJobs": 20000,
+  "MaxPendingPlayerJobs": 1024,
   "MaxOwnerContainersScheduledPerEvent": 2048,
+  "MaxAccessPoliciesPerEvent": 2048,
+  "MaxPendingAccessEvents": 4096,
+  "MaxClaimPolicyPrincipals": 4096,
+  "MaxAccessPolicies": 10000,
+  "MaxAccessPoliciesPerPrincipal": 8192,
+  "MaxAccessPolicyPrincipalReferences": 20000,
+  "AccessPolicyIdleHours": 720,
+  "MaxTrackedPlayers": 100000,
+  "PlayerStateIdleHours": 8760,
+  "MaxStateBytes": 16777216,
   "PlayerInventoryClasses": ["hotbar", "backpack"],
   "ContainerBlockCodePatterns": ["game:chest-*", "game:trunk-*", "game:crate*", "game:barrel*", "game:storagevessel-*", "game:stationarybasket-*", "game:shelf-*", "game:bookshelf*", "game:displaycase-*", "game:talldisplaycase-*", "game:scrollrack*", "game:woodbucket*", "chiseltools:chiseledchest-*", "chiseltools:chiseledstoragevessel-*", "chiseltools:chiseledbarrel*", "chiseltools:chiseledshelf-*"]
 }</code></pre>
@@ -150,34 +168,44 @@
     </ul>
 
     <h2 id="limits">5. Performance, safety, and container limits</h2>
-    <h3>5.1 Configurable budgets</h3>
+    <p>These are configuration values, not unchangeable quotas. Values are clamped to safe ranges when the configuration loads, and a server restart is required after changing them. There is no separate world-wide chest-count limit, but each distinct access set or fallback location can consume one policy, so policy capacity should match server scale.</p>
+    <h3>5.1 Tick, session, and queue budgets</h3>
     <table style="border-collapse: collapse; width: 100%;" border="1">
       <thead><tr><th style="padding: 6px 8px; text-align: left;">Field</th><th style="padding: 6px 8px; text-align: left;">Default</th><th style="padding: 6px 8px; text-align: left;">Range and purpose</th></tr></thead>
       <tbody>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerSlotsPerTick</code></td><td style="padding: 6px 8px; vertical-align: top;">64</td><td style="padding: 6px 8px; vertical-align: top;">1-4096; player slots processed per 50 ms scheduling cycle.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerWorkPerTick</code></td><td style="padding: 6px 8px; vertical-align: top;">1024</td><td style="padding: 6px 8px; vertical-align: top;">2-65536; recursive item-inspection work for players, applied alongside the slot budget.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerSlotsPerSession</code></td><td style="padding: 6px 8px; vertical-align: top;">512</td><td style="padding: 6px 8px; vertical-align: top;">At least the per-tick value, up to 16384; slots queued for one join.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxContainerSlotsPerTick</code></td><td style="padding: 6px 8px; vertical-align: top;">256</td><td style="padding: 6px 8px; vertical-align: top;">1-4096; container-slot cost processed per cycle.</td></tr>
-        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxSlotsPerContainer</code></td><td style="padding: 6px 8px; vertical-align: top;">256</td><td style="padding: 6px 8px; vertical-align: top;">1 to <code>MaxContainerSlotsPerTick</code>; over-limit containers spoil normally and log one warning.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxContainerWorkPerTick</code></td><td style="padding: 6px 8px; vertical-align: top;">4096</td><td style="padding: 6px 8px; vertical-align: top;">2-65536; recursive item-inspection work for containers.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxSlotsPerContainer</code></td><td style="padding: 6px 8px; vertical-align: top;">256</td><td style="padding: 6px 8px; vertical-align: top;">1-65536; over-limit containers spoil normally and log one warning.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxNestedDepth</code></td><td style="padding: 6px 8px; vertical-align: top;">8</td><td style="padding: 6px 8px; vertical-align: top;">1-16; maximum nested <code>contents</code> depth.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxNestedStacksPerSlot</code></td><td style="padding: 6px 8px; vertical-align: top;">256</td><td style="padding: 6px 8px; vertical-align: top;">1-2048; nested items examined per root slot.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPendingContainerJobs</code></td><td style="padding: 6px 8px; vertical-align: top;">20000</td><td style="padding: 6px 8px; vertical-align: top;">100-100000; pending container-job queue length.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxDeferredContainerJobs</code></td><td style="padding: 6px 8px; vertical-align: top;">20000</td><td style="padding: 6px 8px; vertical-align: top;">100-100000; containers waiting to retry when the main queue is full. Waiting does not freeze the live multiplier.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPendingPlayerJobs</code></td><td style="padding: 6px 8px; vertical-align: top;">1024</td><td style="padding: 6px 8px; vertical-align: top;">1-100000; pending player-inventory sessions.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxOwnerContainersScheduledPerEvent</code></td><td style="padding: 6px 8px; vertical-align: top;">2048</td><td style="padding: 6px 8px; vertical-align: top;">1-8192; related loaded containers proactively scheduled by one join/disconnect. The legacy name is retained for compatibility.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxAccessPoliciesPerEvent</code></td><td style="padding: 6px 8px; vertical-align: top;">2048</td><td style="padding: 6px 8px; vertical-align: top;">1-65536; policies advanced by one join, disconnect, or follow-up batch.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPendingAccessEvents</code></td><td style="padding: 6px 8px; vertical-align: top;">4096</td><td style="padding: 6px 8px; vertical-align: top;">64-100000; pending access-state events. Repeated events for one player are merged to the latest state.</td></tr>
       </tbody>
     </table>
-    <p>Invalid numeric values are clamped when the configuration loads. Do not maximize every budget at once; defaults spread work over several server ticks.</p>
+    <p>Invalid numeric values are clamped when the configuration loads. Do not maximize every budget at once; defaults spread work over several server ticks. The nested-stack value is also clamped to one less than the smaller work budget, so one root slot can receive a deterministic result in one scheduling cycle.</p>
 
-    <h3>5.2 Fixed policy limits</h3>
+    <h3>5.2 Policy, player-state, and save capacity</h3>
     <table style="border-collapse: collapse; width: 100%;" border="1">
       <thead><tr><th style="padding: 6px 8px; text-align: left;">Limit</th><th style="padding: 6px 8px; text-align: left;">Meaning</th><th style="padding: 6px 8px; text-align: left;">When reached</th></tr></thead>
       <tbody>
-        <tr><td style="padding: 6px 8px; vertical-align: top;">10000 policies</td><td style="padding: 6px 8px; vertical-align: top;">The server tracks at most 10000 container access policies. Private containers with the exact same access set can share one; fallback containers usually need one per location.</td><td style="padding: 6px 8px; vertical-align: top;">Containers that cannot create a new policy spoil normally.</td></tr>
-        <tr><td style="padding: 6px 8px; vertical-align: top;">8192 policies per player/group</td><td style="padding: 6px 8px; vertical-align: top;">One player or group may be associated with at most 8192 policies. For fallback containers, one last-opener relationship is usually one policy.</td><td style="padding: 6px 8px; vertical-align: top;">New associations for that subject cannot be created; affected containers spoil normally.</td></tr>
-        <tr><td style="padding: 6px 8px; vertical-align: top;">20000 principal references</td><td style="padding: 6px 8px; vertical-align: top;">Total player/group references across all policies.</td><td style="padding: 6px 8px; vertical-align: top;">New policies fail and affected containers spoil normally.</td></tr>
-        <tr><td style="padding: 6px 8px; vertical-align: top;">16 MiB saved state</td><td style="padding: 6px 8px; vertical-align: top;">Maximum persisted player-state and policy data.</td><td style="padding: 6px 8px; vertical-align: top;">The current world-state save fails and is logged.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxAccessPolicies</code> (10000)</td><td style="padding: 6px 8px; vertical-align: top;">Maximum in-memory access policies. Private containers with the exact same access set share a policy; fallback containers usually require one per location.</td><td style="padding: 6px 8px; vertical-align: top;">First reclaim unbound idle policies; if still full, containers needing a new policy spoil normally and log once.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxAccessPoliciesPerPrincipal</code> (8192)</td><td style="padding: 6px 8px; vertical-align: top;">Policies associated with one player or group. For fallback containers, one last-opener relationship is usually one association.</td><td style="padding: 6px 8px; vertical-align: top;">New associations for that subject cannot be created; affected containers spoil normally.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxAccessPolicyPrincipalReferences</code> (20000)</td><td style="padding: 6px 8px; vertical-align: top;">Total player/group principal references across all policies.</td><td style="padding: 6px 8px; vertical-align: top;">New policies cannot be created; affected containers spoil normally.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxClaimPolicyPrincipals</code> (4096)</td><td style="padding: 6px 8px; vertical-align: top;">Combined owner, group, and explicit <code>Use</code> subjects in one private-claim policy.</td><td style="padding: 6px 8px; vertical-align: top;">It explicitly falls back to normal spoilage; it never silently changes into last-opener semantics.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>AccessPolicyIdleHours</code> (720)</td><td style="padding: 6px 8px; vertical-align: top;">Idle reclaim threshold, in in-game hours, for policies with no loaded-container binding.</td><td style="padding: 6px 8px; vertical-align: top;">The policy and references are reclaimed; next use establishes a new baseline.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxTrackedPlayers</code> (100000) and <code>PlayerStateIdleHours</code> (8760)</td><td style="padding: 6px 8px; vertical-align: top;">Offline-state capacity and idle reclaim threshold for completed online sessions.</td><td style="padding: 6px 8px; vertical-align: top;">An unfinished offline session is never discarded just to make room. If capacity remains full, a new offline session is not protected and logs once.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxStateBytes</code> (16777216)</td><td style="padding: 6px 8px; vertical-align: top;">Target saved-state limit for offline records and access policies; range 64 KiB-128 MiB.</td><td style="padding: 6px 8px; vertical-align: top;">Idle policies are deterministically trimmed by last reference; if still too large, player state is saved and containers establish new baselines after reload.</td></tr>
       </tbody>
     </table>
     <div style="border-left: 4px solid #e03e2d; padding: 8px 12px; margin: 12px 0; background-color: #fff5f5;"><strong>Large-server guidance:</strong> fallback containers use location-based policies. Many unclaimed, public, or overlapping-claim chests consume policy capacity faster. Disable unneeded fallback categories or use shared private-claim permissions for large public storage areas.</div>
-    <p>Queue overflow, too many slots, policy failure, claim lookup failure, and processing exceptions intentionally fall back to <strong>normal spoilage</strong>. They never freeze items or block the server main loop.</p>
+    <p><strong>Different outcomes matter:</strong> when the main queue is full but a container is in the deferred queue, it keeps its current live multiplier and retries when space opens. If the deferred queue is also full, it waits for the next relevant event. Too many slots or work, policy creation failure, claim lookup failure, and processing exceptions intentionally fall back to <strong>normal spoilage</strong>. They never freeze items or block the server main loop.</p>
 
     <h2 id="verify">6. Testing, troubleshooting, and logs</h2>
     <h3>6.1 Recommended installation test</h3>
@@ -199,7 +227,7 @@
         <tr><td style="padding: 6px 8px; vertical-align: top;">Fallback container</td><td style="padding: 6px 8px; vertical-align: top;">The relevant fallback switch must be enabled, the container must have been opened before, and its current last opener must be offline.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;">Open state</td><td style="padding: 6px 8px; vertical-align: top;">Any online viewer makes the container spoil normally while open.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;">Multiplier</td><td style="padding: 6px 8px; vertical-align: top;"><code>ContainerSpoilMultiplier: 1</code> means normal spoilage.</td></tr>
-        <tr><td style="padding: 6px 8px; vertical-align: top;">Safety fallback</td><td style="padding: 6px 8px; vertical-align: top;">Check logs for slot-limit, full-queue, policy, or processing warnings. Those cases deliberately spoil normally.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;">Safety fallback</td><td style="padding: 6px 8px; vertical-align: top;">Check logs for slot/work-limit, policy, claim-lookup, or processing warnings. Those cases deliberately spoil normally. A full main queue alone keeps the live multiplier and waits to retry.</td></tr>
       </tbody>
     </table>
     <h3>6.3 “Why was old spoilage not restored?”</h3>
@@ -215,11 +243,11 @@
     <h3>Does it protect ground items, trade inventories, machines, or every player inventory?</h3>
     <p>Not by default. Player protection is limited to <code>hotbar</code> and <code>backpack</code>; container protection is limited to storage block codes you match. Do not use a broad wildcard to include every block entity or machine.</p>
     <h3>Does restart or chunk unloading lose the subject?</h3>
-    <p>No. A fallback container's last opener is stored on the container and the shared protection clock is stored in the world save. Normal world saves, restarts, and chunk unloads restore them.</p>
+    <p>No. A fallback container's last opener is stored on the container, and the policy clock and generation are stored in the world save. Normal saves, restarts, and chunk unloads restore them. If an idle policy is reclaimed or trimmed for save capacity, the subject remains but the container establishes a new baseline when it loads; omitted historical time is not retroactively guessed.</p>
     <h3>Can I raise every limit very high?</h3>
     <p>You can adjust values inside their accepted ranges, but doing so is not generally advisable. More work can occur in one tick when many players join, container state changes, or long offline periods are reconciled. Test changes before using them in production.</p>
 
     <h2>8. What to include in a support report</h2>
     <p>Include the mod version, game version, relevant full configuration, container block code, whether it is in a claim, claim permissions, whether the last opener is online, whether somebody has it open, and the complete adjacent error block from <code>server-main.txt</code>. A single exception line is usually not enough to diagnose a server issue.</p>
-    <div style="border-left: 4px solid #2f6f9f; padding: 8px 12px; margin: 12px 0; background-color: #f5f9fc;">This guide describes Offline No Spoil 1.2.0. Restart after configuration changes, and complete the Section 6 checks before enabling it on a production world.</div>
+    <div style="border-left: 4px solid #2f6f9f; padding: 8px 12px; margin: 12px 0; background-color: #f5f9fc;">This guide describes Offline No Spoil 1.3.0. Restart after configuration changes, and complete the Section 6 checks before enabling it on a production world.</div>
 <p><strong>Support the project:</strong> if this project has been useful, you can support the Vintage Story Chinese Forum (Unofficial) and related maintenance work: <a href="https://afdian.com/a/vscn-studio" target="_blank" rel="noopener">https://afdian.com/a/vscn-studio</a></p>

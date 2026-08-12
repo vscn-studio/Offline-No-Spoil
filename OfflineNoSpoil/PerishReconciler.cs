@@ -62,6 +62,19 @@ internal sealed class PerishReconciler
         });
     }
 
+    /// <summary>
+    /// Returns a bounded approximation of the work required to update one root slot.
+    /// The same nested-stack limit is used by reconciliation, so a single slot can
+    /// never consume more work units than this estimate.
+    /// </summary>
+    internal int EstimateSlotWork(ItemStack? stack)
+    {
+        if (stack?.Collectible is null) return 1;
+
+        int remainingNested = config.MaxNestedStacksPerSlot;
+        return CountStackWork(stack, 0, ref remainingNested);
+    }
+
     internal static float ComputePerishFactor(double lastUpdatedHours, double now, double skippedHours)
     {
         if (!double.IsFinite(lastUpdatedHours) || !double.IsFinite(now) || !double.IsFinite(skippedHours)) return 1f;
@@ -120,6 +133,25 @@ internal sealed class PerishReconciler
         }
 
         return changed;
+    }
+
+    private int CountStackWork(ItemStack stack, int depth, ref int remaining)
+    {
+        int work = 1;
+        if (depth >= config.MaxNestedDepth || remaining <= 0) return work;
+
+        ITreeAttribute? contents = stack.Attributes?.GetTreeAttribute("contents");
+        if (contents is null) return work;
+
+        foreach (ItemstackAttribute attribute in contents.Values.OfType<ItemstackAttribute>())
+        {
+            if (remaining-- <= 0) break;
+            ItemStack? nested = attribute.value;
+            if (nested?.Collectible is null) continue;
+            work += CountStackWork(nested, depth + 1, ref remaining);
+        }
+
+        return work;
     }
 
     private bool IsPerishable(ItemStack stack)

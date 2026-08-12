@@ -14,18 +14,29 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     internal const string BehaviorName = "OfflineNoSpoil";
     private const string ConfigFile = "offlinenospoil.json";
     private const string StateDataKey = "offlinenospoil-player-state-v1";
-    private const int MaxStateBytes = 16 * 1024 * 1024;
+    private const int HardMaxStateBytes = 128 * 1024 * 1024;
 
-    private readonly OfflinePlayerTracker tracker = new();
-    private readonly AccessPolicyTracker accessPolicyTracker = new();
+    private OfflinePlayerTracker tracker = new();
+    private AccessPolicyTracker accessPolicyTracker = new();
     private readonly Queue<OfflineNoSpoilContainerBehavior> containerJobs = new();
+    private readonly Queue<OfflineNoSpoilContainerBehavior> deferredContainerJobs = new();
+    private readonly HashSet<OfflineNoSpoilContainerBehavior> deferredContainerSet = new();
     private readonly Queue<PlayerInventoryJob> playerJobs = new();
     private readonly Dictionary<string, HashSet<OfflineNoSpoilContainerBehavior>> containersByAccessPolicy = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<OfflineNoSpoilContainerBehavior>> containersByViewer = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, int> onlineMembersByGroup = new();
+    private readonly Queue<AccessPolicyUpdateJob> accessPolicyJobs = new();
+    private readonly HashSet<string> accessPolicyJobKeys = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AccessPolicyContinuation> accessPolicyContinuations = new(StringComparer.Ordinal);
+    private readonly Queue<AccessEventContinuation> accessEventContinuations = new();
+    private readonly Dictionary<string, AccessEventContinuation> pendingAccessEventsByPlayer = new(StringComparer.Ordinal);
+    private readonly HashSet<string> accessEventQueuedPlayers = new(StringComparer.Ordinal);
     private readonly HashSet<string> emittedWarnings = new(StringComparer.Ordinal);
     private ICoreServerAPI? serverApi;
     private PerishReconciler? reconciler;
     private long tickListenerId;
+    private int groupRefreshTicks;
+    private readonly Dictionary<string, int[]> onlineGroupsByPlayer = new(StringComparer.Ordinal);
 
     internal OfflineNoSpoilConfig Config { get; private set; } = new();
 
@@ -60,6 +71,8 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         base.StartServerSide(api);
         serverApi = api;
         Config = LoadConfig(api);
+        tracker = new OfflinePlayerTracker(Config);
+        accessPolicyTracker = new AccessPolicyTracker(Config);
         reconciler = new PerishReconciler(api, Config);
 
         api.Event.SaveGameLoaded += OnSaveGameLoaded;
@@ -83,9 +96,19 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         }
 
         containerJobs.Clear();
+        deferredContainerJobs.Clear();
+        deferredContainerSet.Clear();
         playerJobs.Clear();
         containersByAccessPolicy.Clear();
         containersByViewer.Clear();
+        onlineMembersByGroup.Clear();
+        onlineGroupsByPlayer.Clear();
+        accessPolicyJobs.Clear();
+        accessPolicyJobKeys.Clear();
+        accessPolicyContinuations.Clear();
+        accessEventContinuations.Clear();
+        pendingAccessEventsByPlayer.Clear();
+        accessEventQueuedPlayers.Clear();
         base.Dispose();
     }
 
@@ -109,10 +132,20 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         try
         {
             LandClaim[] claims = serverApi.World.Claims.Get(position) ?? Array.Empty<LandClaim>();
-            if (!TryCreateContainerPolicy(position, claims, lastOpenerUid, out policy)) return false;
-            bool online = HasAuthorizedPlayerOnline(policy!);
-            if (!accessPolicyTracker.EnsurePolicy(policy!, CurrentHours, online)) return false;
-            return accessPolicyTracker.TryGetCurrentSnapshot(policy!.Key, CurrentHours, out snapshot);
+            if (!TryCreateContainerPolicy(position, claims, lastOpenerUid, out policy, out ContainerPolicyFailureReason policyFailure))
+            {
+                if (policyFailure != ContainerPolicyFailureReason.None)
+                    WarnOnce($"policy-create:{position}:{policyFailure}", $"Container protection policy could not be created at {position}: {policyFailure}. The container will use normal perish rates.");
+                return false;
+            }
+            ContainerAccessPolicy resolvedPolicy = policy!;
+            bool online = HasAuthorizedPlayerOnline(resolvedPolicy);
+            if (!accessPolicyTracker.EnsurePolicy(resolvedPolicy, CurrentHours, online, out AccessPolicyEnsureFailureReason ensureFailure))
+            {
+                WarnOnce($"policy-capacity:{resolvedPolicy.Key}:{ensureFailure}", $"Container protection policy capacity was reached ({ensureFailure}) at {position}. The container will use normal perish rates until capacity is available.");
+                return false;
+            }
+            return accessPolicyTracker.TryGetCurrentSnapshot(resolvedPolicy.Key, CurrentHours, out snapshot);
         }
         catch (Exception exception)
         {
@@ -155,12 +188,19 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             values = new HashSet<OfflineNoSpoilContainerBehavior>();
             containersByAccessPolicy[policyKey] = values;
         }
-        values.Add(behavior);
+        if (values.Add(behavior)) accessPolicyTracker.RegisterReference(policyKey, CurrentHours);
     }
 
     internal void UnregisterAccessPolicy(string policyKey, OfflineNoSpoilContainerBehavior behavior)
     {
-        RemoveIndexedValue(containersByAccessPolicy, policyKey, behavior);
+        if (!containersByAccessPolicy.TryGetValue(policyKey, out HashSet<OfflineNoSpoilContainerBehavior>? values)) return;
+        if (!values.Remove(behavior)) return;
+        accessPolicyTracker.ReleaseReference(policyKey, CurrentHours);
+        if (values.Count == 0)
+        {
+            containersByAccessPolicy.Remove(policyKey);
+            accessPolicyContinuations.Remove(policyKey);
+        }
     }
 
     internal void RegisterViewer(string playerUid, OfflineNoSpoilContainerBehavior behavior)
@@ -183,14 +223,37 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         if (behavior.IsQueued || !behavior.IsActive) return true;
         if (containerJobs.Count >= Config.MaxPendingContainerJobs)
         {
-            behavior.DisableProtection();
-            WarnOnce("container-queue-full", "Container reconciliation queue reached its safety limit. New affected containers will use normal perish rates.");
+            if (deferredContainerSet.Add(behavior))
+            {
+                if (deferredContainerJobs.Count < Config.MaxDeferredContainerJobs)
+                {
+                    deferredContainerJobs.Enqueue(behavior);
+                }
+                else
+                {
+                    deferredContainerSet.Remove(behavior);
+                    WarnOnce("container-deferred-queue-full", "Container reconciliation deferred queue reached its safety limit. Additional reconciliations will retry on the next policy or inventory event; live spoilage still follows the configured protection multiplier.");
+                }
+            }
+            WarnOnce("container-queue-full", "Container reconciliation queue reached its safety limit. New reconciliations are deferred; live container spoilage still follows the configured protection multiplier.");
             return false;
         }
 
         behavior.IsQueued = true;
         containerJobs.Enqueue(behavior);
         return true;
+    }
+
+    private void PromoteDeferredContainerJobs()
+    {
+        while (containerJobs.Count < Config.MaxPendingContainerJobs && deferredContainerJobs.Count > 0)
+        {
+            OfflineNoSpoilContainerBehavior behavior = deferredContainerJobs.Dequeue();
+            deferredContainerSet.Remove(behavior);
+            if (!behavior.IsActive || behavior.IsQueued) continue;
+            behavior.IsQueued = true;
+            containerJobs.Enqueue(behavior);
+        }
     }
 
     internal void WarnContainerOnce(OfflineNoSpoilContainerBehavior behavior, string message, Exception? exception = null)
@@ -233,12 +296,19 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
                 accessPolicyTracker.Import(null, CurrentHours);
                 return;
             }
-            if (data.Length > MaxStateBytes) throw new InvalidOperationException("Persisted state exceeds the 16 MiB safety limit.");
+            if (data.Length > HardMaxStateBytes)
+                throw new InvalidOperationException($"Persisted state exceeds the hard {HardMaxStateBytes} byte safety limit.");
+            if (data.Length > Config.MaxStateBytes)
+                WarnOnce("state-over-config-limit", $"Persisted state is {data.Length} bytes, above the configured {Config.MaxStateBytes} byte target; it will be loaded and compacted on the next save.");
 
             string json = Encoding.UTF8.GetString(data);
             OfflineStateStore? store = JsonConvert.DeserializeObject<OfflineStateStore>(json);
             tracker.Import(store, CurrentHours);
-            accessPolicyTracker.Import(store?.AccessPolicies, CurrentHours);
+            accessPolicyTracker.Import(
+                store?.AccessPolicies,
+                CurrentHours,
+                store?.NextAccessPolicyEpoch,
+                store?.AccessPolicyLifecycleHours);
         }
         catch (Exception exception)
         {
@@ -253,17 +323,101 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         if (serverApi is null) return;
         try
         {
-            OfflineStateStore store = tracker.Export();
+            OfflineStateStore store = tracker.Export(CurrentHours);
             store.AccessPolicies = accessPolicyTracker.Export(CurrentHours);
-            string json = JsonConvert.SerializeObject(store, Formatting.None);
-            byte[] data = Encoding.UTF8.GetBytes(json);
-            if (data.Length > MaxStateBytes) throw new InvalidOperationException("Player state exceeds the 16 MiB safety limit.");
+            store.NextAccessPolicyEpoch = accessPolicyTracker.NextEpochForPersistence;
+            store.AccessPolicyLifecycleHours = accessPolicyTracker.LifecycleHoursForPersistence;
+            var activePolicyKeys = new HashSet<string>(containersByAccessPolicy
+                .Where(pair => pair.Value.Count > 0)
+                .Select(pair => pair.Key), StringComparer.Ordinal);
+            byte[] data = SerializeStateWithinLimit(store, Config.MaxStateBytes, activePolicyKeys, out string[] discardedPolicyKeys);
+            if (discardedPolicyKeys.Length > 0)
+                accessPolicyTracker.RemoveUnboundPolicies(discardedPolicyKeys);
+            if (discardedPolicyKeys.Length > 0)
+                WarnOnce("state-policy-trimmed", $"Trimmed {discardedPolicyKeys.Length} idle access-policy records while saving to stay within the configured {Config.MaxStateBytes} byte limit.");
             serverApi.WorldManager.SaveGame.StoreData(StateDataKey, data);
         }
         catch (Exception exception)
         {
-            serverApi.Logger.Error($"[OfflineNoSpoil] Failed to save player offline state. {exception}");
+            try
+            {
+                OfflineStateStore fallback = tracker.Export(CurrentHours);
+                fallback.AccessPolicies.Clear();
+                fallback.NextAccessPolicyEpoch = accessPolicyTracker.NextEpochForPersistence;
+                fallback.AccessPolicyLifecycleHours = accessPolicyTracker.LifecycleHoursForPersistence;
+                byte[] data = SerializeStateWithinLimit(fallback, Config.MaxStateBytes, new HashSet<string>(StringComparer.Ordinal), out _);
+                serverApi.WorldManager.SaveGame.StoreData(StateDataKey, data);
+                serverApi.Logger.Error($"[OfflineNoSpoil] Failed to save access-policy state; saved player inventory state without policies. Containers will establish new baselines after restart. {exception}");
+            }
+            catch (Exception fallbackException)
+            {
+                serverApi.Logger.Error($"[OfflineNoSpoil] Failed to save player offline state. {exception}\nFallback save also failed: {fallbackException}");
+            }
         }
+    }
+
+    private static byte[] SerializeStateWithinLimit(
+        OfflineStateStore store,
+        int maxBytes,
+        HashSet<string> activePolicyKeys,
+        out string[] discardedPolicyKeys)
+    {
+        var discarded = new List<string>();
+        byte[] data = SerializeState(store);
+        if (data.Length <= maxBytes)
+        {
+            discardedPolicyKeys = Array.Empty<string>();
+            return data;
+        }
+
+        // Active policy records are never removed here.  The tracker has already removed TTL-expired
+        // records; this second pass deterministically discards only the oldest remaining idle records.
+        string[] candidates = store.AccessPolicies
+                     .Where(pair => !activePolicyKeys.Contains(pair.Key))
+                     .OrderBy(pair => pair.Value.LastReferencedHours ?? double.MinValue)
+                     .ThenBy(pair => pair.Key, StringComparer.Ordinal)
+                     .Select(pair => pair.Key)
+                     .ToArray();
+
+        // Find the smallest deterministic prefix that brings the serialized
+        // payload under the configured limit.  This reduces save-time trimming
+        // from one serialization per policy (O(N^2)) to O(log N) probes.
+        int low = 0;
+        int high = candidates.Length;
+        while (low < high)
+        {
+            int probe = low + ((high - low) / 2);
+            var removed = new Dictionary<string, PersistedAccessPolicyState>(StringComparer.Ordinal);
+            for (int i = 0; i < probe; i++)
+            {
+                string key = candidates[i];
+                if (store.AccessPolicies.Remove(key, out PersistedAccessPolicyState? value)) removed[key] = value;
+            }
+            data = SerializeState(store);
+            foreach ((string key, PersistedAccessPolicyState value) in removed) store.AccessPolicies[key] = value;
+            if (data.Length <= maxBytes) high = probe;
+            else low = probe + 1;
+        }
+
+        for (int i = 0; i < low; i++)
+        {
+            string key = candidates[i];
+            if (store.AccessPolicies.Remove(key)) discarded.Add(key);
+        }
+        data = SerializeState(store);
+        if (data.Length <= maxBytes)
+        {
+            discardedPolicyKeys = discarded.ToArray();
+            return data;
+        }
+
+        discardedPolicyKeys = discarded.ToArray();
+        throw new InvalidOperationException($"Persistent player state alone exceeds the configured {maxBytes} byte safety limit.");
+    }
+
+    private static byte[] SerializeState(OfflineStateStore store)
+    {
+        return Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(store, Formatting.None));
     }
 
     private void OnPlayerNowPlaying(IServerPlayer player)
@@ -272,11 +426,20 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         try
         {
             OnlineResult result = tracker.MarkOnline(player.PlayerUID, CurrentHours);
-            NotifyAccessStateChanged(player);
-            if (!Config.Enabled || !Config.ProtectPlayerInventory) return;
+            AddOnlineGroupMemberships(player);
+            QueueAccessStateChanged(player);
+            if (!Config.Enabled || !Config.ProtectPlayerInventory)
+            {
+                tracker.CompleteOnlineSession(player.PlayerUID, result.Revision);
+                return;
+            }
 
             double skippedHours = CalculateSkippedHours(result.OfflineSessionHours, 0, null);
-            if (skippedHours <= 0.000001) return;
+            if (skippedHours <= 0.000001)
+            {
+                tracker.CompleteOnlineSession(player.PlayerUID, result.Revision);
+                return;
+            }
             EnqueuePlayerInventory(player, result.Revision, skippedHours);
         }
         catch (Exception exception)
@@ -290,8 +453,10 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         if (string.IsNullOrEmpty(player.PlayerUID)) return;
         try
         {
-            tracker.MarkOffline(player.PlayerUID, CurrentHours);
-            NotifyAccessStateChanged(player);
+            if (tracker.MarkOffline(player.PlayerUID, CurrentHours) == 0)
+                WarnOnce($"player-state-capacity:{player.PlayerUID}", $"Player offline-state capacity is full; {player.PlayerName}'s offline session cannot be recorded until capacity is increased or completed records are reclaimed.");
+            RemoveOnlineGroupMemberships(player);
+            QueueAccessStateChanged(player);
             RemoveDisconnectedViewer(player.PlayerUID);
         }
         catch (Exception exception)
@@ -302,15 +467,24 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
 
     private void OnServerTick(float deltaTime)
     {
+        if (++groupRefreshTicks >= 20)
+        {
+            groupRefreshTicks = 0;
+            RefreshOnlineGroupMemberships();
+        }
+        PromoteDeferredContainerJobs();
+        ProcessAccessEventContinuations();
         ProcessPlayerJobs();
         ProcessContainerJobs();
+        ProcessAccessPolicyJobs();
     }
 
     private void ProcessPlayerJobs()
     {
         if (reconciler is null) return;
-        int budget = Config.MaxPlayerSlotsPerTick;
-        while (budget > 0 && playerJobs.Count > 0)
+        int slotBudget = Config.MaxPlayerSlotsPerTick;
+        int workBudget = Config.MaxPlayerWorkPerTick;
+        while (slotBudget > 0 && workBudget > 0 && playerJobs.Count > 0)
         {
             PlayerInventoryJob job = playerJobs.Peek();
             if (!tracker.IsOnline(job.PlayerUid) || tracker.GetSnapshot(job.PlayerUid, CurrentHours).Revision != job.SessionRevision)
@@ -319,8 +493,25 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
                 continue;
             }
 
-            SlotSnapshot snapshot = job.Slots[job.NextSlot++];
-            budget--;
+            SlotSnapshot snapshot = job.Slots[job.NextSlot];
+            int work = Math.Max(1, reconciler.EstimateSlotWork(snapshot.OriginalStack));
+            if (work > workBudget)
+            {
+                WarnOnce($"player-work-budget:{job.PlayerUid}:{snapshot.Inventory.InventoryID}:{snapshot.Inventory.GetSlotId(snapshot.Slot)}",
+                    $"Skipped a player inventory slot that exceeds the configured per-tick work budget of {Config.MaxPlayerWorkPerTick}; it will use normal perish rates.");
+                job.NextSlot++;
+                slotBudget--;
+                if (job.NextSlot >= job.Slots.Count)
+                {
+                    playerJobs.Dequeue();
+                    tracker.CompleteOnlineSession(job.PlayerUid, job.SessionRevision);
+                }
+                continue;
+            }
+
+            job.NextSlot++;
+            slotBudget--;
+            workBudget -= work;
             try
             {
                 if (ReferenceEquals(snapshot.Slot.Itemstack, snapshot.OriginalStack))
@@ -332,20 +523,22 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
                     $"Skipped a malformed player inventory slot for {job.PlayerUid}: {exception.Message}");
             }
 
-            if (job.NextSlot >= job.Slots.Count) playerJobs.Dequeue();
+            if (job.NextSlot >= job.Slots.Count)
+            {
+                playerJobs.Dequeue();
+                tracker.CompleteOnlineSession(job.PlayerUid, job.SessionRevision);
+            }
         }
     }
 
     private void ProcessContainerJobs()
     {
         if (reconciler is null) return;
-        int budget = Config.MaxContainerSlotsPerTick;
-        bool processedAny = false;
-        while (containerJobs.Count > 0 && budget > 0)
+        int slotBudget = Config.MaxContainerSlotsPerTick;
+        int workBudget = Config.MaxContainerWorkPerTick;
+        while (containerJobs.Count > 0 && slotBudget > 0 && workBudget > 0)
         {
             OfflineNoSpoilContainerBehavior behavior = containerJobs.Peek();
-            int cost = Math.Max(1, behavior.EstimatedSlotCost);
-            if (processedAny && cost > budget) break;
 
             containerJobs.Dequeue();
             behavior.IsQueued = false;
@@ -353,7 +546,17 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
 
             try
             {
-                behavior.Reconcile(reconciler);
+                ContainerReconcileResult result = behavior.Reconcile(reconciler, workBudget);
+                if (!result.IsComplete) behavior.RequestReconcile();
+                if (!result.IsComplete && result.WorkUsed == 0 && result.SlotsProcessed == 0)
+                {
+                    behavior.DisableProtection();
+                    WarnContainerOnce(behavior,
+                        $"One container slot requires more than the configured per-tick work budget of {Config.MaxContainerWorkPerTick}; it will use normal perish rates");
+                    continue;
+                }
+                workBudget -= result.WorkUsed;
+                slotBudget -= result.SlotsProcessed;
             }
             catch (Exception exception)
             {
@@ -361,16 +564,15 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
                 WarnContainerOnce(behavior, "Container reconciliation failed; it will use normal perish rates", exception);
             }
 
-            budget -= Math.Min(cost, budget);
-            processedAny = true;
         }
     }
 
     private void EnqueuePlayerInventory(IServerPlayer player, int revision, double skippedHours)
     {
-        if (playerJobs.Count >= 1024)
+        if (playerJobs.Count >= Config.MaxPendingPlayerJobs)
         {
             WarnOnce("player-queue-full", "Player inventory queue reached its safety limit; additional sessions are skipped instead of blocking the server tick.");
+            tracker.CompleteOnlineSession(player.PlayerUID, revision);
             return;
         }
 
@@ -388,59 +590,261 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             if (slots.Count >= Config.MaxPlayerSlotsPerSession) break;
         }
 
-        if (slots.Count > 0) playerJobs.Enqueue(new PlayerInventoryJob(player.PlayerUID, revision, skippedHours, slots));
+        if (slots.Count > 0)
+            playerJobs.Enqueue(new PlayerInventoryJob(player.PlayerUID, revision, skippedHours, slots));
+        else
+            tracker.CompleteOnlineSession(player.PlayerUID, revision);
     }
 
-    private void NotifyAccessStateChanged(IPlayer player)
+    private void QueueAccessStateChanged(IPlayer player)
     {
-        int[] groupIds = (player.Groups ?? Array.Empty<PlayerGroupMembership>())
-            .Select(membership => membership.GroupUid)
-            .Where(groupId => groupId > 0)
-            .Distinct()
-            .ToArray();
-        int scheduled = 0;
-        foreach (string policyKey in accessPolicyTracker.GetAffectedPolicyKeys(player.PlayerUID, groupIds))
+        if (string.IsNullOrEmpty(player.PlayerUID)) return;
+        AccessEventContinuation continuation = new(player.PlayerUID, GetPlayerGroupIds(player));
+        if (pendingAccessEventsByPlayer.ContainsKey(player.PlayerUID))
         {
-            if (!accessPolicyTracker.TryGetPolicy(policyKey, out ContainerAccessPolicy? policy)) continue;
-            bool online = HasAuthorizedPlayerOnline(policy!);
-            accessPolicyTracker.SetAuthorizedPlayerOnline(policyKey, online, CurrentHours);
-            if (!containersByAccessPolicy.TryGetValue(policyKey, out HashSet<OfflineNoSpoilContainerBehavior>? containers))
-                continue;
-            foreach (OfflineNoSpoilContainerBehavior behavior in containers.ToArray())
+            pendingAccessEventsByPlayer[player.PlayerUID] = continuation;
+            return;
+        }
+        if (pendingAccessEventsByPlayer.Count >= Config.MaxPendingAccessEvents)
+        {
+            WarnOnce("access-event-pending-full", "Pending access-policy events reached its safety limit; this event will be recovered by periodic online-group refresh and container validation.");
+            return;
+        }
+        pendingAccessEventsByPlayer[player.PlayerUID] = continuation;
+        if (accessEventContinuations.Count >= Config.MaxPendingAccessEvents)
+        {
+            WarnOnce("access-event-queue-full", "Access-policy event queue reached its safety limit; the latest event for this player will be retried after the queue drains.");
+            return;
+        }
+        EnqueueAccessEvent(continuation);
+    }
+
+    private void ProcessAccessEventContinuations()
+    {
+        PromotePendingAccessEvents();
+        int budget = Config.MaxAccessPoliciesPerEvent;
+        while (budget > 0 && accessEventContinuations.Count > 0)
+        {
+            AccessEventContinuation continuation = accessEventContinuations.Dequeue();
+            accessEventQueuedPlayers.Remove(continuation.PlayerUid);
+            if (pendingAccessEventsByPlayer.TryGetValue(continuation.PlayerUid, out AccessEventContinuation latest))
+                continuation = latest;
+            pendingAccessEventsByPlayer.Remove(continuation.PlayerUid);
+            int requested = Math.Min(budget, Config.MaxAccessPoliciesPerEvent);
+            IReadOnlyList<string> keys = accessPolicyTracker.GetAffectedPolicyKeys(
+                continuation.PlayerUid,
+                continuation.GroupIds,
+                requested,
+                continuation.AfterPolicyKey,
+                out bool hasMore);
+            foreach (string policyKey in keys)
             {
-                if (scheduled >= Config.MaxOwnerContainersScheduledPerEvent) break;
-                behavior.RequestReconcile();
-                scheduled++;
+                if (accessPolicyJobKeys.Add(policyKey)) accessPolicyJobs.Enqueue(new AccessPolicyUpdateJob(policyKey));
+            }
+            budget -= keys.Count;
+            if (hasMore && keys.Count > 0)
+            {
+                AccessEventContinuation next = continuation with { AfterPolicyKey = keys[^1] };
+                pendingAccessEventsByPlayer[continuation.PlayerUid] = next;
+                EnqueueAccessEvent(next);
+            }
+        }
+        PromotePendingAccessEvents();
+    }
+
+    private void EnqueueAccessEvent(AccessEventContinuation continuation)
+    {
+        if (!accessEventQueuedPlayers.Add(continuation.PlayerUid)) return;
+        accessEventContinuations.Enqueue(continuation);
+    }
+
+    private void PromotePendingAccessEvents()
+    {
+        if (accessEventContinuations.Count >= Config.MaxPendingAccessEvents) return;
+        foreach (AccessEventContinuation continuation in pendingAccessEventsByPlayer.Values.ToArray())
+        {
+            if (accessEventContinuations.Count >= Config.MaxPendingAccessEvents) break;
+            EnqueueAccessEvent(continuation);
+        }
+    }
+
+    private void ProcessAccessPolicyJobs()
+    {
+        int policyBudget = Config.MaxAccessPoliciesPerEvent;
+        int containerBudget = Config.MaxOwnerContainersScheduledPerEvent;
+        while (policyBudget > 0 && accessPolicyJobs.Count > 0)
+        {
+            AccessPolicyUpdateJob job = accessPolicyJobs.Dequeue();
+            accessPolicyJobKeys.Remove(job.PolicyKey);
+
+            if (!accessPolicyTracker.TryGetPolicy(job.PolicyKey, out ContainerAccessPolicy? policy)) continue;
+            bool online = HasAuthorizedPlayerOnline(policy!);
+            accessPolicyTracker.SetAuthorizedPlayerOnline(job.PolicyKey, online, CurrentHours);
+            policyBudget--;
+            if (!containersByAccessPolicy.TryGetValue(job.PolicyKey, out HashSet<OfflineNoSpoilContainerBehavior>? containers))
+            {
+                accessPolicyContinuations.Remove(job.PolicyKey);
+                continue;
+            }
+
+            if (containerBudget <= 0)
+            {
+                if (accessPolicyJobKeys.Add(job.PolicyKey)) accessPolicyJobs.Enqueue(job);
+                break;
+            }
+
+            OfflineNoSpoilContainerBehavior[] behaviors = containers
+                .Where(behavior => behavior.IsActive)
+                .OrderBy(behavior => behavior.Pos.ToString(), StringComparer.Ordinal)
+                .ToArray();
+            string? afterContainerKey = accessPolicyContinuations.TryGetValue(job.PolicyKey, out AccessPolicyContinuation continuation)
+                ? continuation.AfterContainerKey
+                : null;
+            int next = 0;
+            string? lastScheduledKey = afterContainerKey;
+            while (next < behaviors.Length)
+            {
+                if (containerBudget <= 0) break;
+                string containerKey = behaviors[next].Pos.ToString();
+                next++;
+                if (afterContainerKey is not null && string.CompareOrdinal(containerKey, afterContainerKey) <= 0) continue;
+                behaviors[next - 1].RequestReconcile();
+                lastScheduledKey = containerKey;
+                containerBudget--;
+            }
+
+            bool hasMore = next < behaviors.Length;
+            if (hasMore)
+            {
+                accessPolicyContinuations[job.PolicyKey] = new AccessPolicyContinuation(lastScheduledKey);
+                if (accessPolicyJobKeys.Add(job.PolicyKey)) accessPolicyJobs.Enqueue(job);
+            }
+            else
+            {
+                accessPolicyContinuations.Remove(job.PolicyKey);
             }
         }
     }
 
     private bool HasAuthorizedPlayerOnline(ContainerAccessPolicy policy)
     {
-        if (serverApi is null) return false;
         if (policy.PlayerUids.Any(tracker.IsOnline)) return true;
-        if (policy.GroupIds.Length == 0) return false;
-        foreach (IPlayer player in serverApi.World.AllOnlinePlayers)
+        return policy.GroupIds.Any(groupId => onlineMembersByGroup.TryGetValue(groupId, out int count) && count > 0);
+    }
+
+    private void AddOnlineGroupMemberships(IPlayer player)
+    {
+        if (onlineGroupsByPlayer.TryGetValue(player.PlayerUID, out int[]? previous))
         {
-            if (!tracker.IsOnline(player.PlayerUID)) continue;
-            foreach (PlayerGroupMembership membership in player.Groups ?? Array.Empty<PlayerGroupMembership>())
+            foreach (int groupId in previous)
             {
-                if (Array.BinarySearch(policy.GroupIds, membership.GroupUid) >= 0) return true;
+                if (!onlineMembersByGroup.TryGetValue(groupId, out int count)) continue;
+                if (count <= 1) onlineMembersByGroup.Remove(groupId);
+                else onlineMembersByGroup[groupId] = count - 1;
             }
         }
-        return false;
+        int[] groups = GetPlayerGroupIds(player);
+        onlineGroupsByPlayer[player.PlayerUID] = groups;
+        foreach (int groupId in groups)
+            onlineMembersByGroup[groupId] = onlineMembersByGroup.TryGetValue(groupId, out int count) ? count + 1 : 1;
+    }
+
+    private void RemoveOnlineGroupMemberships(IPlayer player)
+    {
+        if (!onlineGroupsByPlayer.Remove(player.PlayerUID, out int[]? groups))
+            groups = GetPlayerGroupIds(player);
+        foreach (int groupId in groups)
+        {
+            if (!onlineMembersByGroup.TryGetValue(groupId, out int count)) continue;
+            if (count <= 1) onlineMembersByGroup.Remove(groupId);
+            else onlineMembersByGroup[groupId] = count - 1;
+        }
+    }
+
+    private void RefreshOnlineGroupMemberships()
+    {
+        if (serverApi is null) return;
+        var current = new Dictionary<string, int[]>(StringComparer.Ordinal);
+        foreach (IPlayer player in serverApi.World.AllOnlinePlayers)
+        {
+            if (string.IsNullOrEmpty(player.PlayerUID)) continue;
+            current[player.PlayerUID] = GetPlayerGroupIds(player);
+        }
+
+        var affectedGroups = new HashSet<int>();
+        foreach ((string uid, int[] previous) in onlineGroupsByPlayer)
+        {
+            if (!current.TryGetValue(uid, out int[]? next))
+            {
+                foreach (int groupId in previous) affectedGroups.Add(groupId);
+                continue;
+            }
+
+            foreach (int groupId in previous.Except(next)) affectedGroups.Add(groupId);
+            foreach (int groupId in next.Except(previous)) affectedGroups.Add(groupId);
+        }
+        foreach ((string uid, int[] next) in current)
+        {
+            if (!onlineGroupsByPlayer.ContainsKey(uid))
+                foreach (int groupId in next) affectedGroups.Add(groupId);
+        }
+
+        onlineMembersByGroup.Clear();
+        onlineGroupsByPlayer.Clear();
+        foreach ((string uid, int[] groups) in current)
+        {
+            onlineGroupsByPlayer[uid] = groups;
+            foreach (int groupId in groups)
+                onlineMembersByGroup[groupId] = onlineMembersByGroup.TryGetValue(groupId, out int count) ? count + 1 : 1;
+        }
+
+        foreach (int groupId in affectedGroups)
+            QueueAccessStateChangedForGroup(groupId);
+    }
+
+    private void QueueAccessStateChangedForGroup(int groupId)
+    {
+        if (accessPolicyTracker.GetAffectedPolicyKeysForGroup(groupId) is not { Count: > 0 } keys) return;
+        foreach (string policyKey in keys)
+            if (accessPolicyJobKeys.Add(policyKey)) accessPolicyJobs.Enqueue(new AccessPolicyUpdateJob(policyKey));
+    }
+
+    private static int[] GetPlayerGroupIds(IPlayer player)
+    {
+        return (player.Groups ?? Array.Empty<PlayerGroupMembership>())
+            .Select(membership => membership.GroupUid)
+            .Where(groupId => groupId > 0)
+            .Distinct()
+            .ToArray();
     }
 
     private bool TryCreateContainerPolicy(
         Vintagestory.API.MathTools.BlockPos position,
         LandClaim[] claims,
         string? lastOpenerUid,
-        out ContainerAccessPolicy? policy)
+        out ContainerAccessPolicy? policy,
+        out ContainerPolicyFailureReason failureReason)
     {
         policy = null;
-        if (claims.Length == 1 && ContainerAccessPolicy.TryCreate(claims[0], out policy)) return true;
+        failureReason = ContainerPolicyFailureReason.None;
+        if (claims.Length == 1)
+        {
+            if (ContainerAccessPolicy.TryCreate(claims[0], Config.MaxClaimPolicyPrincipals, out policy, out failureReason)) return true;
+
+            // Public and structurally incomplete claims deliberately use the last-opener policy.
+            // A private claim that exceeds the configured principal limit must not silently change semantics.
+            if (failureReason == ContainerPolicyFailureReason.TooManyPrincipals) return false;
+        }
+
         if (!ShouldProtectFallbackContainer(claims)) return false;
-        return ContainerAccessPolicy.TryCreateFallback(GetFallbackScopeKey(position), lastOpenerUid, out policy);
+        if (ContainerAccessPolicy.TryCreateFallback(GetFallbackScopeKey(position), lastOpenerUid, out policy))
+        {
+            failureReason = ContainerPolicyFailureReason.None;
+            return true;
+        }
+
+        failureReason = ContainerPolicyFailureReason.InvalidFallback;
+        return false;
     }
 
     private bool ShouldProtectFallbackContainer(LandClaim[] claims)
@@ -512,6 +916,13 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         internal List<SlotSnapshot> Slots { get; }
         internal int NextSlot { get; set; }
     }
+
+    private readonly record struct AccessPolicyUpdateJob(string PolicyKey);
+    private readonly record struct AccessPolicyContinuation(string? AfterContainerKey);
+    private readonly record struct AccessEventContinuation(
+        string PlayerUid,
+        int[] GroupIds,
+        string? AfterPolicyKey = null);
 
     private readonly record struct SlotSnapshot(InventoryBase Inventory, ItemSlot Slot, ItemStack OriginalStack);
 }

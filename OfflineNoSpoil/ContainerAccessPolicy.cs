@@ -10,6 +10,7 @@ namespace VSCNStudio.OfflineNoSpoil;
 internal sealed class ContainerAccessPolicy
 {
     internal const int MaxPrincipals = 256;
+    internal const int DefaultMaxPrincipals = MaxPrincipals;
     private const int MaxScopeKeyLength = 256;
 
     private ContainerAccessPolicy(string key, string[] playerUids, int[] groupIds, string? scopeKey = null)
@@ -28,11 +29,34 @@ internal sealed class ContainerAccessPolicy
 
     internal static bool TryCreate(LandClaim? claim, out ContainerAccessPolicy? policy)
     {
+        return TryCreate(claim, DefaultMaxPrincipals, out policy, out _);
+    }
+
+    internal static bool TryCreate(
+        LandClaim? claim,
+        int maxPrincipals,
+        out ContainerAccessPolicy? policy,
+        out ContainerPolicyFailureReason failureReason)
+    {
         policy = null;
-        if (claim is null || claim.AllowUseEveryone) return false;
+        failureReason = ContainerPolicyFailureReason.None;
+        if (claim is null)
+        {
+            failureReason = ContainerPolicyFailureReason.MissingClaim;
+            return false;
+        }
+        if (claim.AllowUseEveryone)
+        {
+            failureReason = ContainerPolicyFailureReason.PublicClaim;
+            return false;
+        }
         bool hasPlayerOwner = !string.IsNullOrWhiteSpace(claim.OwnedByPlayerUid) && claim.OwnedByPlayerUid.Length <= 256;
         bool hasGroupOwner = claim.OwnedByPlayerGroupUid is > 0 and <= int.MaxValue;
-        if (!hasPlayerOwner && !hasGroupOwner) return false;
+        if (!hasPlayerOwner && !hasGroupOwner)
+        {
+            failureReason = ContainerPolicyFailureReason.MissingOwner;
+            return false;
+        }
 
         var playerUids = new HashSet<string>(StringComparer.Ordinal);
         var groupIds = new HashSet<int>();
@@ -56,7 +80,7 @@ internal sealed class ContainerAccessPolicy
             }
         }
 
-        return TryCreate(playerUids, groupIds, out policy);
+        return TryCreate(playerUids, groupIds, maxPrincipals, out policy, out failureReason);
     }
 
     internal static bool TryRestore(
@@ -66,24 +90,43 @@ internal sealed class ContainerAccessPolicy
         string expectedKey,
         out ContainerAccessPolicy? policy)
     {
+        return TryRestore(playerUids, groupIds, scopeKey, expectedKey, DefaultMaxPrincipals, out policy, out _);
+    }
+
+    internal static bool TryRestore(
+        IEnumerable<string>? playerUids,
+        IEnumerable<int>? groupIds,
+        string? scopeKey,
+        string expectedKey,
+        int maxPrincipals,
+        out ContainerAccessPolicy? policy,
+        out ContainerPolicyFailureReason failureReason)
+    {
+        failureReason = ContainerPolicyFailureReason.None;
         if (!string.IsNullOrEmpty(scopeKey))
         {
             string[] players = (playerUids ?? Array.Empty<string>()).ToArray();
             if (players.Length != 1 || (groupIds ?? Array.Empty<int>()).Any())
             {
                 policy = null;
+                failureReason = ContainerPolicyFailureReason.InvalidFallback;
                 return false;
             }
 
-            if (!TryCreateFallback(scopeKey, players[0], out policy)) return false;
+            if (!TryCreateFallback(scopeKey, players[0], out policy))
+            {
+                failureReason = ContainerPolicyFailureReason.InvalidFallback;
+                return false;
+            }
         }
-        else if (!TryCreate(playerUids, groupIds, out policy))
+        else if (!TryCreate(playerUids, groupIds, maxPrincipals, out policy, out failureReason))
         {
             return false;
         }
 
         if (string.Equals(policy!.Key, expectedKey, StringComparison.Ordinal)) return true;
         policy = null;
+        failureReason = ContainerPolicyFailureReason.KeyMismatch;
         return false;
     }
 
@@ -129,25 +172,47 @@ internal sealed class ContainerAccessPolicy
     private static bool TryCreate(
         IEnumerable<string>? playerUids,
         IEnumerable<int>? groupIds,
-        out ContainerAccessPolicy? policy)
+        int maxPrincipals,
+        out ContainerAccessPolicy? policy,
+        out ContainerPolicyFailureReason failureReason)
     {
         policy = null;
+        failureReason = ContainerPolicyFailureReason.None;
+        maxPrincipals = Math.Clamp(maxPrincipals, 1, 65536);
         string[] players = (playerUids ?? Array.Empty<string>())
             .Where(uid => !string.IsNullOrWhiteSpace(uid) && uid.Length <= 256)
             .Distinct(StringComparer.Ordinal)
             .OrderBy(uid => uid, StringComparer.Ordinal)
-            .Take(MaxPrincipals + 1)
+            .Take(maxPrincipals + 1)
             .ToArray();
         int[] groups = (groupIds ?? Array.Empty<int>())
             .Where(groupId => groupId > 0)
             .Distinct()
             .OrderBy(groupId => groupId)
-            .Take(MaxPrincipals + 1)
+            .Take(maxPrincipals + 1)
             .ToArray();
 
-        if (players.Length + groups.Length == 0 || players.Length + groups.Length > MaxPrincipals) return false;
+        if (players.Length + groups.Length == 0)
+        {
+            failureReason = ContainerPolicyFailureReason.EmptyPolicy;
+            return false;
+        }
+        if (players.Length > maxPrincipals || groups.Length > maxPrincipals || players.Length + groups.Length > maxPrincipals)
+        {
+            failureReason = ContainerPolicyFailureReason.TooManyPrincipals;
+            return false;
+        }
+
         policy = new ContainerAccessPolicy(ComputeLandClaimKey(players, groups), players, groups);
         return true;
+    }
+
+    private static bool TryCreate(
+        IEnumerable<string>? playerUids,
+        IEnumerable<int>? groupIds,
+        out ContainerAccessPolicy? policy)
+    {
+        return TryCreate(playerUids, groupIds, DefaultMaxPrincipals, out policy, out _);
     }
 
     private static string ComputeLandClaimKey(IEnumerable<string> playerUids, IEnumerable<int> groupIds)
@@ -174,4 +239,16 @@ internal sealed class ContainerAccessPolicy
     {
         return !string.IsNullOrWhiteSpace(playerUid) && playerUid.Length <= 256 ? playerUid : null;
     }
+}
+
+internal enum ContainerPolicyFailureReason
+{
+    None,
+    MissingClaim,
+    PublicClaim,
+    MissingOwner,
+    EmptyPolicy,
+    TooManyPrincipals,
+    InvalidFallback,
+    KeyMismatch
 }

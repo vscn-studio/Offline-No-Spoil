@@ -5,10 +5,17 @@ var tests = new (string Name, Action Run)[]
 {
     ("glob matcher", TestGlobMatcher),
     ("offline tracker", TestOfflineTracker),
+    ("offline tracker capacity and ttl", TestOfflineTrackerCapacityAndTtl),
     ("offline tracker persistence", TestOfflineTrackerPersistence),
     ("land claim access policy", TestLandClaimAccessPolicy),
     ("fallback access policy", TestFallbackAccessPolicy),
+    ("policy failure reasons", TestPolicyFailureReasons),
     ("access policy tracker", TestAccessPolicyTracker),
+    ("access policy cursor", TestAccessPolicyCursor),
+    ("access policy lifecycle", TestAccessPolicyLifecycle),
+    ("access policy import lifecycle", TestAccessPolicyImportLifecycle),
+    ("access policy deterministic capacity recovery", TestAccessPolicyDeterministicCapacityRecovery),
+    ("access policy import limits", TestAccessPolicyImportLimits),
     ("access policy persistence", TestAccessPolicyPersistence),
     ("fallback access policy persistence", TestFallbackAccessPolicyPersistence),
     ("perish factor", TestPerishFactor),
@@ -57,6 +64,39 @@ static void TestOfflineTrackerPersistence()
     OnlineResult joined = restored.MarkOnline("player", 160);
     AssertNear(20, joined.OfflineSessionHours);
     AssertNear(20, restored.GetSnapshot("player", 160).TotalOfflineHours);
+}
+
+static void TestOfflineTrackerCapacityAndTtl()
+{
+    var config = new OfflineNoSpoilConfig
+    {
+        MaxTrackedPlayers = 1,
+        PlayerStateIdleHours = 5
+    };
+    config.Validate();
+    var tracker = new OfflinePlayerTracker(config);
+
+    Assert(tracker.MarkOffline("a", 0) == 1);
+    Assert(tracker.MarkOffline("b", 1) == 0);
+    OnlineResult joined = tracker.MarkOnline("a", 2);
+    AssertNear(2, joined.OfflineSessionHours);
+    Assert(tracker.CompleteOnlineSession("a", joined.Revision));
+    Assert(tracker.MarkOffline("b", 3) == 1);
+    Assert(tracker.RemoveIdleStates(7) == 0);
+    joined = tracker.MarkOnline("b", 8);
+    AssertNear(5, joined.OfflineSessionHours);
+    Assert(tracker.CompleteOnlineSession("b", joined.Revision));
+    Assert(tracker.Count == 0);
+
+    var restored = new OfflinePlayerTracker(config);
+    restored.Import(new OfflineStateStore
+    {
+        Players = new Dictionary<string, PersistedPlayerState>(StringComparer.Ordinal)
+        {
+            ["stale"] = new PersistedPlayerState { IsOffline = false, LastReferencedHours = 0 }
+        }
+    }, 1);
+    Assert(restored.RemoveIdleStates(6) == 1);
 }
 
 static void TestLandClaimAccessPolicy()
@@ -122,6 +162,191 @@ static void TestAccessPolicyTracker()
     Assert(tracker.TryGetSnapshot(policy.Key, 170, true, out online, out stateChanged));
     Assert(stateChanged && !online.IsProtected);
     AssertNear(30, online.TotalProtectedHours);
+}
+
+static void TestAccessPolicyCursor()
+{
+    var config = new OfflineNoSpoilConfig
+    {
+        MaxAccessPolicies = 16,
+        MaxAccessPoliciesPerPrincipal = 16,
+        MaxAccessPolicyPrincipalReferences = 64,
+        MaxClaimPolicyPrincipals = 2,
+        AccessPolicyIdleHours = 1000
+    };
+    config.Validate();
+    var tracker = new AccessPolicyTracker(config);
+    var expected = new HashSet<string>(StringComparer.Ordinal);
+    for (int index = 1; index <= 5; index++)
+    {
+        var claim = new LandClaim { OwnedByPlayerUid = "owner", OwnedByPlayerGroupUid = (uint)index };
+        Assert(ContainerAccessPolicy.TryCreate(claim, config.MaxClaimPolicyPrincipals, out ContainerAccessPolicy? policy, out _));
+        Assert(tracker.EnsurePolicy(policy!, index, false));
+        expected.Add(policy!.Key);
+    }
+
+    var actual = new HashSet<string>(StringComparer.Ordinal);
+    string? afterKey = null;
+    while (true)
+    {
+        IReadOnlyList<string> page = tracker.GetAffectedPolicyKeys("owner", Array.Empty<int>(), 2, afterKey, out bool hasMore);
+        foreach (string key in page) Assert(actual.Add(key));
+        if (!hasMore) break;
+        Assert(page.Count > 0);
+        afterKey = page[^1];
+    }
+    Assert(actual.SetEquals(expected));
+}
+
+static void TestPolicyFailureReasons()
+{
+    var claim = new LandClaim { OwnedByPlayerUid = "owner" };
+    claim.PermittedPlayerUids = Enumerable.Range(0, 8)
+        .ToDictionary(index => $"player-{index}", _ => EnumBlockAccessFlags.Use);
+
+    Assert(!ContainerAccessPolicy.TryCreate(claim, 4, out _, out ContainerPolicyFailureReason reason));
+    Assert(reason == ContainerPolicyFailureReason.TooManyPrincipals);
+    Assert(ContainerAccessPolicy.TryCreate(claim, 16, out ContainerAccessPolicy? policy, out reason));
+    Assert(reason == ContainerPolicyFailureReason.None);
+    Assert(policy!.PlayerUids.Length == 9);
+}
+
+static void TestAccessPolicyLifecycle()
+{
+    var config = new OfflineNoSpoilConfig
+    {
+        MaxAccessPolicies = 1,
+        MaxAccessPoliciesPerPrincipal = 1,
+        MaxAccessPolicyPrincipalReferences = 2,
+        MaxClaimPolicyPrincipals = 8,
+        AccessPolicyIdleHours = 10
+    };
+    config.Validate();
+
+    Assert(ContainerAccessPolicy.TryCreate(new LandClaim { OwnedByPlayerUid = "a" }, 8, out ContainerAccessPolicy? first, out _));
+    Assert(ContainerAccessPolicy.TryCreate(new LandClaim { OwnedByPlayerUid = "b" }, 8, out ContainerAccessPolicy? second, out _));
+    ContainerAccessPolicy firstPolicy = first!;
+    ContainerAccessPolicy secondPolicy = second!;
+    var tracker = new AccessPolicyTracker(config);
+    Assert(tracker.EnsurePolicy(firstPolicy, 0, false, out AccessPolicyEnsureFailureReason firstFailure));
+    Assert(firstFailure == AccessPolicyEnsureFailureReason.None);
+    Assert(tracker.TryGetCurrentSnapshot(firstPolicy.Key, 0, out AccessPolicySnapshot firstEpoch));
+    Assert(tracker.RegisterReference(firstPolicy.Key, 1));
+    Assert(!tracker.EnsurePolicy(secondPolicy, 20, false, out AccessPolicyEnsureFailureReason limitFailure));
+    Assert(limitFailure == AccessPolicyEnsureFailureReason.PolicyLimitReached);
+
+    tracker.ReleaseReference(firstPolicy.Key, 20);
+    Assert(tracker.RemoveIdlePolicies(29) == 0);
+    Assert(tracker.RemoveIdlePolicies(30) == 1);
+    Assert(tracker.Count == 0);
+    Assert(tracker.EnsurePolicy(firstPolicy, 31, false, out _));
+    Assert(tracker.TryGetCurrentSnapshot(firstPolicy.Key, 31, out AccessPolicySnapshot recreatedEpoch));
+    Assert(recreatedEpoch.Epoch != firstEpoch.Epoch);
+
+    Dictionary<string, PersistedAccessPolicyState> persisted = tracker.Export(33);
+    Assert(persisted[firstPolicy.Key].LastReferencedHours == 31);
+    var restored = new AccessPolicyTracker(config);
+    restored.Import(persisted, 40);
+    Assert(restored.TryGetCurrentSnapshot(firstPolicy.Key, 41, out AccessPolicySnapshot snapshot));
+    Assert(snapshot.Epoch != 0);
+}
+
+static void TestAccessPolicyImportLifecycle()
+{
+    var config = new OfflineNoSpoilConfig
+    {
+        MaxAccessPolicies = 1,
+        MaxAccessPoliciesPerPrincipal = 2,
+        MaxAccessPolicyPrincipalReferences = 2,
+        MaxClaimPolicyPrincipals = 2,
+        AccessPolicyIdleHours = 10
+    };
+    config.Validate();
+
+    Assert(ContainerAccessPolicy.TryCreate(new LandClaim { OwnedByPlayerUid = "a" }, 2, out ContainerAccessPolicy? first, out _));
+    Assert(ContainerAccessPolicy.TryCreate(new LandClaim { OwnedByPlayerUid = "b" }, 2, out ContainerAccessPolicy? second, out _));
+    var tracker = new AccessPolicyTracker(config);
+    Assert(tracker.EnsurePolicy(first!, 100, false));
+    Assert(tracker.TryGetCurrentSnapshot(first!.Key, 100, out AccessPolicySnapshot firstSnapshot));
+    Dictionary<string, PersistedAccessPolicyState> store = tracker.Export(105);
+
+    var restored = new AccessPolicyTracker(config);
+    AccessPolicyImportResult imported = restored.Import(store, 106, tracker.NextEpochForPersistence, tracker.LifecycleHoursForPersistence);
+    Assert(imported.Imported == 1);
+    Assert(restored.TryGetCurrentSnapshot(first!.Key, 106, out AccessPolicySnapshot restoredSnapshot));
+    Assert(restoredSnapshot.Epoch == firstSnapshot.Epoch);
+    Assert(restored.RemoveIdlePolicies(116) == 1);
+    Assert(restored.EnsurePolicy(second!, 116, false));
+    Assert(restored.TryGetCurrentSnapshot(second!.Key, 116, out AccessPolicySnapshot recreated));
+    Assert(recreated.Epoch != firstSnapshot.Epoch);
+
+    var rollback = new AccessPolicyTracker(config);
+    rollback.Import(store, 1, tracker.NextEpochForPersistence, tracker.LifecycleHoursForPersistence);
+    Assert(rollback.RemoveIdlePolicies(2) == 0);
+}
+
+static void TestAccessPolicyDeterministicCapacityRecovery()
+{
+    var config = new OfflineNoSpoilConfig
+    {
+        MaxAccessPolicies = 2,
+        MaxAccessPoliciesPerPrincipal = 2,
+        MaxAccessPolicyPrincipalReferences = 2,
+        MaxClaimPolicyPrincipals = 1,
+        AccessPolicyIdleHours = 1000
+    };
+    config.Validate();
+
+    Assert(ContainerAccessPolicy.TryCreate(new LandClaim { OwnedByPlayerUid = "a" }, 1, out ContainerAccessPolicy? first, out _));
+    Assert(ContainerAccessPolicy.TryCreate(new LandClaim { OwnedByPlayerUid = "b" }, 1, out ContainerAccessPolicy? second, out _));
+    Assert(ContainerAccessPolicy.TryCreate(new LandClaim { OwnedByPlayerUid = "c" }, 1, out ContainerAccessPolicy? third, out _));
+
+    var tracker = new AccessPolicyTracker(config);
+    Assert(tracker.EnsurePolicy(first!, 10, false));
+    Assert(tracker.EnsurePolicy(second!, 20, false));
+    Assert(tracker.EnsurePolicy(third!, 30, false));
+    Assert(tracker.Count == 2);
+    Assert(!tracker.TryGetPolicy(first!.Key, out _));
+    Assert(tracker.TryGetPolicy(second!.Key, out _));
+    Assert(tracker.TryGetPolicy(third!.Key, out _));
+
+    Assert(tracker.RegisterReference(second!.Key, 31));
+    Assert(ContainerAccessPolicy.TryCreate(new LandClaim { OwnedByPlayerUid = "d" }, 1, out ContainerAccessPolicy? fourth, out _));
+    Assert(tracker.EnsurePolicy(fourth!, 40, false));
+    Assert(tracker.TryGetPolicy(second!.Key, out _));
+    Assert(!tracker.TryGetPolicy(third!.Key, out _));
+    Assert(tracker.TryGetPolicy(fourth!.Key, out _));
+}
+
+static void TestAccessPolicyImportLimits()
+{
+    var config = new OfflineNoSpoilConfig
+    {
+        MaxAccessPolicies = 1,
+        MaxAccessPoliciesPerPrincipal = 1,
+        MaxAccessPolicyPrincipalReferences = 1,
+        MaxClaimPolicyPrincipals = 1,
+        AccessPolicyIdleHours = 10
+    };
+    config.Validate();
+
+    Assert(ContainerAccessPolicy.TryCreate(new LandClaim { OwnedByPlayerUid = "a" }, 1, out ContainerAccessPolicy? first, out _));
+    Assert(ContainerAccessPolicy.TryCreate(new LandClaim { OwnedByPlayerUid = "b" }, 1, out ContainerAccessPolicy? second, out _));
+    var source = new AccessPolicyTracker();
+    Assert(source.EnsurePolicy(first!, 100, false));
+    Assert(source.EnsurePolicy(second!, 110, false));
+    Dictionary<string, PersistedAccessPolicyState> ordered = source.Export(115);
+    var limited = new AccessPolicyTracker(config);
+    AccessPolicyImportResult result = limited.Import(ordered, 114, source.NextEpochForPersistence, source.LifecycleHoursForPersistence);
+    Assert(result.Imported == 1);
+    Assert(result.SkippedByPolicyLimit + result.SkippedByCapacity + result.Expired == 1);
+    Assert(limited.TryGetPolicy(second!.Key, out _));
+    Assert(!limited.TryGetPolicy(first!.Key, out _));
+
+    var expired = new AccessPolicyTracker(config);
+    AccessPolicyImportResult expiredResult = expired.Import(ordered, 130, source.NextEpochForPersistence, source.LifecycleHoursForPersistence);
+    Assert(expiredResult.Expired == 2);
+    Assert(expired.Count == 0);
 }
 
 static void TestFallbackAccessPolicy()
@@ -208,13 +433,25 @@ static void TestConfigurationLimits()
         MaxContainerSlotsPerTick = 8,
         MaxSlotsPerContainer = 1000,
         MaxNestedDepth = 100,
-        MaxOwnerContainersScheduledPerEvent = 100000
+        MaxOwnerContainersScheduledPerEvent = 100000,
+        MaxAccessPolicies = -5,
+        MaxAccessPoliciesPerPrincipal = 100000,
+        MaxAccessPolicyPrincipalReferences = -1,
+        MaxClaimPolicyPrincipals = 100000,
+        AccessPolicyIdleHours = double.NaN,
+        MaxStateBytes = int.MaxValue
     };
     config.Validate();
     AssertNear(0, config.ContainerSpoilMultiplier);
-    Assert(config.MaxSlotsPerContainer == 8);
+    Assert(config.MaxSlotsPerContainer == 1000);
     Assert(config.MaxNestedDepth == 16);
     Assert(config.MaxOwnerContainersScheduledPerEvent == 8192);
+    Assert(config.MaxAccessPolicies == 1);
+    Assert(config.MaxAccessPoliciesPerPrincipal == 65536);
+    Assert(config.MaxAccessPolicyPrincipalReferences == 1);
+    Assert(config.MaxClaimPolicyPrincipals == 65536);
+    AssertNear(720, config.AccessPolicyIdleHours);
+    Assert(config.MaxStateBytes == 128 * 1024 * 1024);
 }
 
 static void Assert(bool condition)

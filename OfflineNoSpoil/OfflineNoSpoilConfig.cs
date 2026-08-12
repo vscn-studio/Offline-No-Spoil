@@ -16,13 +16,27 @@ public sealed class OfflineNoSpoilConfig
     public float ContainerSpoilMultiplier { get; set; } = 0f;
     public double? MaxContainerSkippedHours { get; set; }
     public int MaxPlayerSlotsPerTick { get; set; } = 64;
+    public int MaxPlayerWorkPerTick { get; set; } = 1024;
     public int MaxPlayerSlotsPerSession { get; set; } = 512;
     public int MaxContainerSlotsPerTick { get; set; } = 256;
+    public int MaxContainerWorkPerTick { get; set; } = 4096;
     public int MaxSlotsPerContainer { get; set; } = 256;
     public int MaxNestedDepth { get; set; } = 8;
     public int MaxNestedStacksPerSlot { get; set; } = 256;
     public int MaxPendingContainerJobs { get; set; } = 20000;
+    public int MaxDeferredContainerJobs { get; set; } = 20000;
+    public int MaxPendingPlayerJobs { get; set; } = 1024;
     public int MaxOwnerContainersScheduledPerEvent { get; set; } = 2048;
+    public int MaxAccessPoliciesPerEvent { get; set; } = 2048;
+    public int MaxPendingAccessEvents { get; set; } = 4096;
+    public int MaxClaimPolicyPrincipals { get; set; } = 4096;
+    public int MaxAccessPolicies { get; set; } = 10000;
+    public int MaxAccessPoliciesPerPrincipal { get; set; } = 8192;
+    public int MaxAccessPolicyPrincipalReferences { get; set; } = 20000;
+    public double AccessPolicyIdleHours { get; set; } = 720;
+    public int MaxTrackedPlayers { get; set; } = 100000;
+    public double PlayerStateIdleHours { get; set; } = 8760;
+    public int MaxStateBytes { get; set; } = 16 * 1024 * 1024;
     public string[] PlayerInventoryClasses { get; set; } = new[] { "hotbar", "backpack" };
     public string[] ContainerBlockCodePatterns { get; set; } = new[]
     {
@@ -49,13 +63,34 @@ public sealed class OfflineNoSpoilConfig
         ContainerSpoilMultiplier = ClampMultiplier(ContainerSpoilMultiplier);
         MaxContainerSkippedHours = ValidateOptionalHours(MaxContainerSkippedHours);
         MaxPlayerSlotsPerTick = Math.Clamp(MaxPlayerSlotsPerTick, 1, 4096);
+        MaxPlayerWorkPerTick = Math.Clamp(MaxPlayerWorkPerTick, 2, 65536);
         MaxPlayerSlotsPerSession = Math.Clamp(MaxPlayerSlotsPerSession, MaxPlayerSlotsPerTick, 16384);
         MaxContainerSlotsPerTick = Math.Clamp(MaxContainerSlotsPerTick, 1, 4096);
-        MaxSlotsPerContainer = Math.Clamp(MaxSlotsPerContainer, 1, MaxContainerSlotsPerTick);
+        MaxContainerWorkPerTick = Math.Clamp(MaxContainerWorkPerTick, 2, 65536);
+        MaxSlotsPerContainer = Math.Clamp(MaxSlotsPerContainer, 1, 65536);
         MaxNestedDepth = Math.Clamp(MaxNestedDepth, 1, 16);
-        MaxNestedStacksPerSlot = Math.Clamp(MaxNestedStacksPerSlot, 1, 2048);
+        MaxNestedStacksPerSlot = Math.Clamp(
+            MaxNestedStacksPerSlot,
+            1,
+            Math.Min(2048, Math.Min(MaxPlayerWorkPerTick, MaxContainerWorkPerTick) - 1));
         MaxPendingContainerJobs = Math.Clamp(MaxPendingContainerJobs, 100, 100000);
+        MaxDeferredContainerJobs = Math.Clamp(MaxDeferredContainerJobs, 100, 100000);
+        MaxPendingPlayerJobs = Math.Clamp(MaxPendingPlayerJobs, 1, 100000);
         MaxOwnerContainersScheduledPerEvent = Math.Clamp(MaxOwnerContainersScheduledPerEvent, 1, 8192);
+        MaxAccessPoliciesPerEvent = Math.Clamp(MaxAccessPoliciesPerEvent, 1, 65536);
+        MaxPendingAccessEvents = Math.Clamp(MaxPendingAccessEvents, 64, 100000);
+        MaxClaimPolicyPrincipals = Math.Clamp(MaxClaimPolicyPrincipals, 1, 65536);
+        MaxAccessPolicies = Math.Clamp(MaxAccessPolicies, 1, 100000);
+        MaxAccessPoliciesPerPrincipal = Math.Clamp(MaxAccessPoliciesPerPrincipal, 1, 65536);
+        MaxAccessPolicyPrincipalReferences = Math.Clamp(MaxAccessPolicyPrincipalReferences, 1, 200000);
+        AccessPolicyIdleHours = double.IsFinite(AccessPolicyIdleHours)
+            ? Math.Clamp(AccessPolicyIdleHours, 0.01, 876000)
+            : 720;
+        MaxTrackedPlayers = Math.Clamp(MaxTrackedPlayers, 1, 1000000);
+        PlayerStateIdleHours = double.IsFinite(PlayerStateIdleHours)
+            ? Math.Clamp(PlayerStateIdleHours, 0.01, 876000)
+            : 8760;
+        MaxStateBytes = Math.Clamp(MaxStateBytes, 64 * 1024, 128 * 1024 * 1024);
         PlayerInventoryClasses = NormalizeValues(PlayerInventoryClasses, 64);
         ContainerBlockCodePatterns = NormalizeValues(ContainerBlockCodePatterns, 256);
     }

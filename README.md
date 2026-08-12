@@ -5,7 +5,7 @@
 ## 基本信息
 
 - 模组 ID：`offlinenospoil`
-- 当前版本：`1.2.0`
+- 当前版本：`1.3.0`
 - 游戏版本：Vintage Story `1.22.0` 及以上
 - 运行端：仅服务端
 - 客户端是否必须安装：否
@@ -13,7 +13,7 @@
 ## 功能
 
 - 玩家重新进入服务器后，补偿离线期间快捷栏和背包内食物的腐败进度。
-- 递归处理物品属性 `contents` 中的嵌套物品，例如背包内部的食物。
+- 递归处理物品属性 `contents` 中的嵌套物品，例如背包内部的食物，并以独立的槽位与工作量预算限制单 tick 负载。
 - 保护私人领地内所有符合配置规则的储物容器，包括模组安装前已有的容器。
 - 领地主、领地组以及被授予 `Use` 权限的玩家或组中，只要有人在线，容器便正常腐败。
 - 所有授权使用者都离线且无人打开容器时，降低或完全暂停其中食物的腐败。
@@ -50,7 +50,7 @@
 ## 安装
 
 1. 停止服务器并备份世界。
-2. 将 `artifacts/offlinenospoil-1.2.0.zip` 放入服务器的 `VintagestoryData/Mods` 目录，不需要解压。
+2. 将 `artifacts/offlinenospoil-1.3.0.zip` 放入服务器的 `VintagestoryData/Mods` 目录，不需要解压。
 3. 启动服务器，确认日志出现 `[OfflineNoSpoil] Loaded.`。
 4. 首次启动会生成 `VintagestoryData/ModConfig/offlinenospoil.json`。
 5. 修改配置后重启服务器使其生效。
@@ -76,17 +76,31 @@
 | `ContainerSpoilMultiplier` | `0` | 全部授权使用者离线且无人打开时的容器腐败倍率。 |
 | `MaxContainerSkippedHours` | `null` | 单次容器最多跳过的游戏小时数；`null` 不限制。 |
 | `MaxPlayerSlotsPerTick` | `64` | 每个 50 ms 调度周期最多处理的玩家槽位数。 |
+| `MaxPlayerWorkPerTick` | `1024` | 每个调度周期的玩家嵌套物品工作量预算。 |
 | `MaxPlayerSlotsPerSession` | `512` | 单个玩家每次上线最多加入队列的槽位数。 |
 | `MaxContainerSlotsPerTick` | `256` | 每个调度周期最多处理的容器槽位成本。 |
+| `MaxContainerWorkPerTick` | `4096` | 每个调度周期的容器嵌套物品工作量预算。 |
 | `MaxSlotsPerContainer` | `256` | 单个容器允许处理的最大槽位数。 |
 | `MaxNestedDepth` | `8` | 单个槽位内 `contents` 的最大递归深度。 |
 | `MaxNestedStacksPerSlot` | `256` | 单个槽位最多检查的嵌套物品数。 |
 | `MaxPendingContainerJobs` | `20000` | 容器待处理队列的最大长度。 |
+| `MaxDeferredContainerJobs` | `20000` | 预留给主队列已满后的有界延后重试容量。 |
+| `MaxPendingPlayerJobs` | `1024` | 玩家库存待处理队列的最大长度。 |
 | `MaxOwnerContainersScheduledPerEvent` | `2048` | 一次玩家上线或断线事件最多调度的相关容器数。字段名为兼容旧配置而保留。 |
+| `MaxAccessPoliciesPerEvent` | `2048` | 一次上线、断线或后续分批处理最多推进的访问策略数。 |
+| `MaxPendingAccessEvents` | `4096` | 待处理访问状态事件的最大数量；同一玩家会合并为最新事件。 |
+| `MaxClaimPolicyPrincipals` | `4096` | 一条私人领地策略可包含的玩家和组主体总数。 |
+| `MaxAccessPolicies` | `10000` | 内存中保留的容器访问策略总数；闲置且无已加载容器绑定的策略可按 TTL 回收。 |
+| `MaxAccessPoliciesPerPrincipal` | `8192` | 单一玩家或组可关联的策略数。 |
+| `MaxAccessPolicyPrincipalReferences` | `20000` | 所有策略中玩家/组主体引用的总预算。 |
+| `AccessPolicyIdleHours` | `720` | 无已加载容器绑定的策略在此游戏小时数后可回收。 |
+| `MaxTrackedPlayers` | `100000` | 持久化离线状态可跟踪的玩家数。 |
+| `PlayerStateIdleHours` | `8760` | 闲置玩家状态的回收阈值（游戏小时）。 |
+| `MaxStateBytes` | `16777216` | 世界存档中模组状态的目标字节上限；策略会先被确定性裁剪。 |
 | `PlayerInventoryClasses` | `hotbar`, `backpack` | 需要保护的玩家库存类型。 |
 | `ContainerBlockCodePatterns` | 见配置文件 | 允许保护的容器方块代码通配符。 |
 
-数值会在加载时被校验并限制到安全范围。`MaxSlotsPerContainer` 还会被限制为不高于 `MaxContainerSlotsPerTick`。建议先保留默认预算，只根据实际容器类型调整 `ContainerBlockCodePatterns`。
+数值会在加载时被校验并限制到安全范围。槽位预算与嵌套工作量预算共同约束每个 tick；单个根槽位需要的工作量超过当前 tick 预算时，会正常腐烂并写一次警告。建议先保留默认预算，只根据实际容器类型调整 `ContainerBlockCodePatterns`。
 
 通配符支持 `*` 和 `?`，匹配不区分大小写。例如：
 
@@ -102,12 +116,13 @@
 ## 稳定性设计
 
 - 不周期扫描全服已加载容器；容器按领地访问策略和当前访问者建立索引。
-- 登录、断线和容器状态变化只调度有界任务，实际工作由 50 ms tick 队列分批完成。
+- 登录、断线和容器状态变化只调度有界任务，实际工作由 50 ms tick 队列分批完成；任务等待期间，容器仍按当前实时倍率运行。
 - 不记录逐容器、逐槽位或逐物品的成功日志。
-- 对每 tick、单次登录、单容器、嵌套深度、嵌套数量和队列长度设置硬上限。
+- 对每 tick、单次登录、单容器、嵌套深度、嵌套数量、队列长度、策略主体和玩家状态设置可配置上限。
 - 单个槽位或容器异常会被隔离，避免异常进入服务器主循环。
-- 超过槽位上限、队列溢出、策略无法建立或处理失败的容器会恢复正常腐败。
-- 玩家离线状态只在世界保存事件中集中序列化，并限制持久化数据大小。
+- 超过槽位或工作量上限、策略无法建立、权限读取失败或处理失败的容器会恢复正常腐烂。任务队列到达上限时，不会错误冻结当前实时腐败倍率。
+- 策略带有持久化代次；策略被回收或存档裁剪后重新建立时，已加载容器会建立新基线，不混用旧累计时钟。
+- 策略和玩家状态只在世界保存事件中集中序列化。保存空间不足时先确定性移除闲置策略，仍无法保存时保留玩家状态并让容器在重启后建立新基线。
 
 ## 验证建议
 
@@ -128,7 +143,7 @@ dotnet run --project OfflineNoSpoil.Tests/OfflineNoSpoil.Tests.csproj -c Release
 ./package.ps1
 ```
 
-生成的发布包位于 `artifacts/offlinenospoil-1.2.0.zip`。
+生成的发布包位于 `artifacts/offlinenospoil-1.3.0.zip`。
 
 ## 许可证
 

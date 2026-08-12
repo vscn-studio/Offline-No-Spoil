@@ -14,6 +14,17 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
     private const string LastOpenerKey = "offlineNoSpoilLastOpenerUid";
     private const string AppliedProtectedKey = "offlineNoSpoilAppliedProtectedHours";
     private const string VisitorExposureKey = "offlineNoSpoilVisitorExposureHours";
+    private const string PolicyEpochKey = "offlineNoSpoilAccessPolicyEpoch";
+    private const string ReconcilePreparedKey = "offlineNoSpoilReconcilePrepared";
+    private const string ReconcilePolicyEpochKey = "offlineNoSpoilReconcilePolicyEpoch";
+    private const string ReconcileProtectedKey = "offlineNoSpoilReconcileProtectedHours";
+    private const string ReconcileSkippedKey = "offlineNoSpoilReconcileSkippedHours";
+    private const string ReconcileNextSlotKey = "offlineNoSpoilReconcileNextSlot";
+    private const string ReconcileInventoryCountKey = "offlineNoSpoilReconcileInventoryCount";
+    private const string ReconcileVisitorExposureKey = "offlineNoSpoilReconcileVisitorExposureAtStart";
+    private const string ReconcileRestartKey = "offlineNoSpoilReconcileRestartRequested";
+    private const string ReconcileChangedKey = "offlineNoSpoilReconcileChanged";
+    private const string ReconcileStateChangedKey = "offlineNoSpoilReconcileStateChanged";
     private const string LegacyOwnerKey = "offlineNoSpoilOwnerUid";
     private const string LegacyAppliedOfflineKey = "offlineNoSpoilAppliedOwnerHours";
     private readonly HashSet<string> activeViewers = new(StringComparer.Ordinal);
@@ -28,6 +39,17 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
     private bool pending;
     private bool protectionDisabled;
     private int seenPolicyRevision;
+    private long seenPolicyEpoch;
+    private bool reconcilePrepared;
+    private bool reconcileChanged;
+    private bool reconcileRestartRequested;
+    private double reconcileVisitorExposureAtStart;
+    private int reconcileNextSlot;
+    private double reconcileSkippedHours;
+    private double reconcileProtectedHours;
+    private long reconcilePolicyEpoch;
+    private int reconcileInventorySlotCount = -1;
+    private bool reconcileStateChanged;
     private long nextPolicyValidationMilliseconds;
     private ItemStack? processingStack;
     private float processingFactor = 1f;
@@ -63,7 +85,9 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
             return;
         }
 
-        RequestReconcile();
+        // A restored transaction is already at a committed cursor.  Enqueue it
+        // without treating the load itself as a viewer/policy restart.
+        RequestReconcileWithoutRestart();
     }
 
     public override void ToTreeAttributes(ITreeAttribute tree)
@@ -75,12 +99,37 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         tree.RemoveAttribute(LastOpenerKey);
         tree.RemoveAttribute(AppliedProtectedKey);
         tree.RemoveAttribute(VisitorExposureKey);
+        tree.RemoveAttribute(PolicyEpochKey);
+        tree.RemoveAttribute(ReconcilePreparedKey);
+        tree.RemoveAttribute(ReconcilePolicyEpochKey);
+        tree.RemoveAttribute(ReconcileProtectedKey);
+        tree.RemoveAttribute(ReconcileSkippedKey);
+        tree.RemoveAttribute(ReconcileNextSlotKey);
+        tree.RemoveAttribute(ReconcileInventoryCountKey);
+        tree.RemoveAttribute(ReconcileVisitorExposureKey);
+        tree.RemoveAttribute(ReconcileRestartKey);
+        tree.RemoveAttribute(ReconcileChangedKey);
+        tree.RemoveAttribute(ReconcileStateChangedKey);
         if (!string.IsNullOrEmpty(accessPolicyKey)) tree.SetString(PolicyKey, accessPolicyKey);
         if (!string.IsNullOrEmpty(lastOpenerUid)) tree.SetString(LastOpenerKey, lastOpenerUid);
         if (hasBaseline)
         {
             tree.SetDouble(AppliedProtectedKey, appliedProtectedHours);
             tree.SetDouble(VisitorExposureKey, visitorExposureHours);
+            if (seenPolicyEpoch > 0) tree.SetLong(PolicyEpochKey, seenPolicyEpoch);
+        }
+        if (reconcilePrepared)
+        {
+            tree.SetBool(ReconcilePreparedKey, true);
+            tree.SetLong(ReconcilePolicyEpochKey, reconcilePolicyEpoch);
+            tree.SetDouble(ReconcileProtectedKey, reconcileProtectedHours);
+            tree.SetDouble(ReconcileSkippedKey, reconcileSkippedHours);
+            tree.SetInt(ReconcileNextSlotKey, reconcileNextSlot);
+            tree.SetInt(ReconcileInventoryCountKey, reconcileInventorySlotCount);
+            tree.SetDouble(ReconcileVisitorExposureKey, reconcileVisitorExposureAtStart);
+            tree.SetBool(ReconcileRestartKey, reconcileRestartRequested);
+            tree.SetBool(ReconcileChangedKey, reconcileChanged);
+            tree.SetBool(ReconcileStateChangedKey, reconcileStateChanged);
         }
     }
 
@@ -92,62 +141,157 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         hasBaseline = tree.HasAttribute(AppliedProtectedKey) || tree.HasAttribute(LegacyAppliedOfflineKey);
         appliedProtectedHours = Sanitize(tree.GetDouble(AppliedProtectedKey, tree.GetDouble(LegacyAppliedOfflineKey, 0)));
         visitorExposureHours = Sanitize(tree.GetDouble(VisitorExposureKey, 0));
+        seenPolicyEpoch = tree.HasAttribute(PolicyEpochKey)
+            ? Math.Max(0, tree.GetLong(PolicyEpochKey, 0))
+            : 0;
+
+        reconcilePrepared = tree.GetBool(ReconcilePreparedKey, false);
+        reconcilePolicyEpoch = Math.Max(0, tree.GetLong(ReconcilePolicyEpochKey, 0));
+        reconcileProtectedHours = Sanitize(tree.GetDouble(ReconcileProtectedKey, 0));
+        reconcileSkippedHours = Sanitize(tree.GetDouble(ReconcileSkippedKey, 0));
+        reconcileNextSlot = Math.Max(0, tree.GetInt(ReconcileNextSlotKey, 0));
+        reconcileInventorySlotCount = tree.GetInt(ReconcileInventoryCountKey, -1);
+        reconcileVisitorExposureAtStart = Sanitize(tree.GetDouble(ReconcileVisitorExposureKey, 0));
+        reconcileRestartRequested = tree.GetBool(ReconcileRestartKey, false);
+        reconcileChanged = tree.GetBool(ReconcileChangedKey, false);
+        reconcileStateChanged = tree.GetBool(ReconcileStateChangedKey, false);
+        if (!reconcilePrepared) ClearReconcileState();
+
+        // Earlier versions persisted only the policy key and accumulated hours.
+        // They cannot establish that the restored tracker record is the same
+        // generation, so initialization must create a fresh baseline.
+        if (hasBaseline && seenPolicyEpoch == 0) hasBaseline = false;
     }
 
     public override void OnBlockRemoved()
     {
-        Cleanup();
+        Cleanup(false);
         base.OnBlockRemoved();
     }
 
     public override void OnBlockUnloaded()
     {
-        Cleanup();
+        Cleanup(true);
         base.OnBlockUnloaded();
     }
 
     internal void RequestReconcile()
     {
         if (!IsActive || protectionDisabled || modSystem is null || string.IsNullOrEmpty(accessPolicyKey)) return;
+        if (reconcilePrepared && !reconcileRestartRequested)
+        {
+            reconcileRestartRequested = true;
+            Blockentity.MarkDirty(false);
+        }
         pending = true;
         modSystem.EnqueueContainer(this);
     }
 
-    internal void Reconcile(PerishReconciler reconciler)
+    internal ContainerReconcileResult Reconcile(PerishReconciler reconciler, int availableWork)
     {
-        if (!IsActive || protectionDisabled || modSystem is null || inventory is null) return;
-        if (!EnsureCurrentPolicy(out AccessPolicySnapshot snapshot, out _)) return;
+        if (!IsActive || protectionDisabled || modSystem is null || inventory is null)
+            return ContainerReconcileResult.Completed(0, 0);
+        if (availableWork <= 0) return ContainerReconcileResult.Pending(0, 0);
+
+        if (reconcilePrepared)
+        {
+            if (!TryGetSnapshot(out AccessPolicySnapshot snapshot) || !CanResumeReconcile(snapshot))
+            {
+                if (!EnsureCurrentPolicy(out snapshot, out _)) return ContainerReconcileResult.Completed(0, 0);
+                ResetBaseline(snapshot);
+                // The persisted transaction no longer matches this container's
+                // policy generation or shape.  Drop it and start a fresh,
+                // zero-watermark transaction against the current snapshot.
+                BeginReconcile(snapshot);
+            }
+        }
+        else
+        {
+            if (!EnsureCurrentPolicy(out AccessPolicySnapshot snapshot, out _)) return ContainerReconcileResult.Completed(0, 0);
+            BeginReconcile(snapshot);
+        }
+
         if (inventory.Count > modSystem.Config.MaxSlotsPerContainer)
         {
             DisableProtection();
             modSystem.WarnContainerOnce(this,
                 $"Inventory has {inventory.Count} slots, above the configured per-container limit of {modSystem.Config.MaxSlotsPerContainer}; it will use normal perish rates");
-            return;
+            return ContainerReconcileResult.Completed(0, 0);
         }
 
+        int usedWork = 0;
+        int processedSlots = 0;
+        while (reconcileNextSlot < inventory.Count)
+        {
+            ItemSlot slot = inventory[reconcileNextSlot];
+            int slotWork = Math.Max(1, reconciler.EstimateSlotWork(slot.Itemstack));
+            if (usedWork > 0 && slotWork > availableWork - usedWork) break;
+            if (usedWork == 0 && slotWork > availableWork) return ContainerReconcileResult.Pending(0, 0);
+
+            usedWork += slotWork;
+            processedSlots++;
+            if (!slot.Empty)
+                reconcileChanged |= reconciler.ReconcileContainerSlot(slot, reconcileSkippedHours, this);
+            // Commit only after this slot has completed successfully so a
+            // reload resumes at the first uncommitted slot.
+            reconcileNextSlot++;
+            Blockentity.MarkDirty(false);
+        }
+
+        if (reconcileNextSlot < inventory.Count) return ContainerReconcileResult.Pending(usedWork, processedSlots);
+
+        CompleteReconcile();
+        return ContainerReconcileResult.Completed(usedWork, processedSlots);
+    }
+
+    private void BeginReconcile(AccessPolicySnapshot snapshot)
+    {
         AccumulateViewerExposure(snapshot);
         double protectedHours = Math.Max(0, snapshot.TotalProtectedHours - appliedProtectedHours - visitorExposureHours);
-        double skippedHours = modSystem.GetContainerSkippedHours(protectedHours);
-        bool changed = false;
+        reconcileSkippedHours = modSystem!.GetContainerSkippedHours(protectedHours);
+        reconcileProtectedHours = snapshot.TotalProtectedHours;
+        reconcileStateChanged = Math.Abs(snapshot.TotalProtectedHours - appliedProtectedHours) > 0.000001 ||
+                               visitorExposureHours > 0.000001 || !hasBaseline;
+        reconcileNextSlot = 0;
+        reconcileChanged = false;
+        reconcileRestartRequested = false;
+        reconcileVisitorExposureAtStart = visitorExposureHours;
+        reconcilePolicyEpoch = snapshot.Epoch;
+        reconcileInventorySlotCount = inventory?.Count ?? -1;
+        reconcilePrepared = true;
+        pending = true;
+        Blockentity.MarkDirty(false);
+    }
 
-        foreach (ItemSlot slot in inventory)
+    private void CompleteReconcile()
+    {
+        appliedProtectedHours = reconcileProtectedHours;
+        visitorExposureHours = reconcileRestartRequested
+            ? Math.Max(0, visitorExposureHours - reconcileVisitorExposureAtStart)
+            : 0;
+        viewerStartProtectedHours = reconcileProtectedHours;
+        if (TryGetSnapshot(out AccessPolicySnapshot snapshot))
         {
-            if (slot.Empty) continue;
-            changed |= reconciler.ReconcileContainerSlot(slot, skippedHours, this);
+            seenPolicyRevision = snapshot.Revision;
+            seenPolicyEpoch = snapshot.Epoch;
         }
-
-        bool stateChanged = Math.Abs(snapshot.TotalProtectedHours - appliedProtectedHours) > 0.000001 ||
-                            visitorExposureHours > 0.000001 || !hasBaseline;
-        appliedProtectedHours = snapshot.TotalProtectedHours;
-        visitorExposureHours = 0;
-        viewerStartProtectedHours = snapshot.TotalProtectedHours;
-        seenPolicyRevision = snapshot.Revision;
         hasBaseline = true;
         pending = false;
+        reconcilePrepared = false;
+        reconcileNextSlot = 0;
+        reconcileSkippedHours = 0;
+        reconcileProtectedHours = 0;
+        reconcilePolicyEpoch = 0;
+        reconcileInventorySlotCount = -1;
 
-        if (changed || stateChanged) Blockentity.MarkDirty(false);
-        if (modSystem.TryGetAccessPolicySnapshot(accessPolicyKey!, out AccessPolicySnapshot current) &&
-            current.Revision != seenPolicyRevision)
+        if (reconcileChanged || reconcileStateChanged) Blockentity.MarkDirty(false);
+        reconcileChanged = false;
+        reconcileStateChanged = false;
+        reconcileRestartRequested = false;
+        reconcileVisitorExposureAtStart = 0;
+        if (modSystem is not null && !string.IsNullOrEmpty(accessPolicyKey) &&
+            modSystem.TryGetAccessPolicySnapshot(accessPolicyKey, out AccessPolicySnapshot current) &&
+            (current.Revision != seenPolicyRevision || current.Epoch != seenPolicyEpoch))
             RequestReconcile();
     }
 
@@ -167,6 +311,17 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
     {
         protectionDisabled = true;
         pending = false;
+        reconcilePrepared = false;
+        reconcileRestartRequested = false;
+        reconcileChanged = false;
+        reconcileStateChanged = false;
+        reconcileNextSlot = 0;
+        reconcileSkippedHours = 0;
+        reconcileProtectedHours = 0;
+        reconcileVisitorExposureAtStart = 0;
+        reconcilePolicyEpoch = 0;
+        reconcileInventorySlotCount = -1;
+        Blockentity.MarkDirty(false);
     }
 
     internal void OnViewerDisconnected(string playerUid)
@@ -193,14 +348,13 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
                 return 1f;
             }
 
-            if (pending || snapshot.Revision != seenPolicyRevision)
+            if (pending || snapshot.Revision != seenPolicyRevision || snapshot.Epoch != seenPolicyEpoch)
             {
                 RequestReconcile();
-                return protectionDisabled ? 1f : 0f;
+                return protectionDisabled ? 1f : GetLivePerishMultiplier(snapshot);
             }
 
-            if (!snapshot.IsProtected) return 1f;
-            return activeViewers.Any(modSystem.IsPlayerOnline) ? 1f : modSystem.Config.ContainerSpoilMultiplier;
+            return GetLivePerishMultiplier(snapshot);
         }
         catch (Exception exception)
         {
@@ -266,7 +420,8 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
             return false;
         }
 
-        if (!string.Equals(accessPolicyKey, policy!.Key, StringComparison.Ordinal))
+        if (!string.Equals(accessPolicyKey, policy!.Key, StringComparison.Ordinal) ||
+            (hasBaseline && current.Epoch != seenPolicyEpoch))
         {
             policyChanged = true;
             ClearPolicy();
@@ -297,9 +452,20 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         visitorExposureHours = 0;
         viewerStartProtectedHours = snapshot.TotalProtectedHours;
         seenPolicyRevision = snapshot.Revision;
+        seenPolicyEpoch = snapshot.Epoch;
         hasBaseline = true;
         pending = false;
         protectionDisabled = false;
+        reconcilePrepared = false;
+        reconcileChanged = false;
+        reconcileRestartRequested = false;
+        reconcileVisitorExposureAtStart = 0;
+        reconcileNextSlot = 0;
+        reconcileSkippedHours = 0;
+        reconcileProtectedHours = 0;
+        reconcileStateChanged = false;
+        reconcilePolicyEpoch = 0;
+        reconcileInventorySlotCount = -1;
     }
 
     private void ClearPolicy()
@@ -308,14 +474,30 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
             modSystem.UnregisterAccessPolicy(accessPolicyKey, this);
         accessPolicyKey = null;
         hasBaseline = false;
+        seenPolicyEpoch = 0;
         pending = false;
+        reconcilePrepared = false;
+        reconcileChanged = false;
+        reconcileRestartRequested = false;
+        reconcileVisitorExposureAtStart = 0;
         visitorExposureHours = 0;
+        reconcileNextSlot = 0;
+        reconcileSkippedHours = 0;
+        reconcileProtectedHours = 0;
+        reconcileStateChanged = false;
+        reconcilePolicyEpoch = 0;
+        reconcileInventorySlotCount = -1;
     }
 
-    private void Cleanup()
+    private void Cleanup(bool preserveReconcile)
     {
         if (!IsActive) return;
+        double exposureBefore = visitorExposureHours;
         if (TryGetSnapshot(out AccessPolicySnapshot snapshot)) AccumulateViewerExposure(snapshot);
+        if (preserveReconcile && reconcilePrepared && visitorExposureHours > exposureBefore + 0.000001)
+            reconcileRestartRequested = true;
+        if (preserveReconcile) AbortReconcileForUnload();
+        else ClearReconcileState();
         if (inventory is not null)
         {
             inventory.OnAcquireTransitionSpeed -= OnAcquireTransitionSpeed;
@@ -333,6 +515,57 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         IsActive = false;
         pending = false;
         processingStack = null;
+        if (preserveReconcile && (reconcilePrepared || visitorExposureHours > exposureBefore + 0.000001))
+            Blockentity.MarkDirty(false);
+    }
+
+    private void AbortReconcileForUnload()
+    {
+        if (!reconcilePrepared) return;
+
+        // Keep transaction fields intact; the next load validates the policy
+        // epoch and slot count before resuming at the committed cursor.
+        pending = false;
+        Blockentity.MarkDirty(false);
+    }
+
+    private void RequestReconcileWithoutRestart()
+    {
+        if (!IsActive || protectionDisabled || modSystem is null || string.IsNullOrEmpty(accessPolicyKey)) return;
+        pending = true;
+        modSystem.EnqueueContainer(this);
+    }
+
+    private bool CanResumeReconcile(AccessPolicySnapshot snapshot)
+    {
+        return reconcilePrepared && reconcilePolicyEpoch > 0 && reconcilePolicyEpoch == snapshot.Epoch &&
+               reconcileInventorySlotCount >= 0 && inventory is not null &&
+               reconcileInventorySlotCount == inventory.Count && reconcileNextSlot >= 0 &&
+               reconcileNextSlot <= inventory.Count && double.IsFinite(reconcileProtectedHours) &&
+               reconcileProtectedHours >= appliedProtectedHours &&
+               reconcileProtectedHours <= snapshot.TotalProtectedHours + 0.000001 &&
+               double.IsFinite(reconcileSkippedHours) &&
+               reconcileSkippedHours >= 0 && double.IsFinite(reconcileVisitorExposureAtStart) &&
+               reconcileVisitorExposureAtStart >= 0;
+    }
+
+    private void ClearReconcileState()
+    {
+        reconcilePrepared = false;
+        reconcileChanged = false;
+        reconcileRestartRequested = false;
+        reconcileStateChanged = false;
+        reconcileVisitorExposureAtStart = 0;
+        reconcileNextSlot = 0;
+        reconcileSkippedHours = 0;
+        reconcileProtectedHours = 0;
+        reconcilePolicyEpoch = 0;
+        reconcileInventorySlotCount = -1;
+    }
+
+    private void ClearRestoredReconcileState()
+    {
+        ClearReconcileState();
     }
 
     private static double Sanitize(double value)
@@ -344,4 +577,16 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
     {
         return !string.IsNullOrWhiteSpace(playerUid) && playerUid.Length <= 256 ? playerUid : null;
     }
+
+    private float GetLivePerishMultiplier(AccessPolicySnapshot snapshot)
+    {
+        if (!snapshot.IsProtected || modSystem is null) return 1f;
+        return activeViewers.Any(modSystem.IsPlayerOnline) ? 1f : modSystem.Config.ContainerSpoilMultiplier;
+    }
+}
+
+internal readonly record struct ContainerReconcileResult(int WorkUsed, int SlotsProcessed, bool IsComplete)
+{
+    internal static ContainerReconcileResult Pending(int workUsed, int slotsProcessed) => new(workUsed, slotsProcessed, false);
+    internal static ContainerReconcileResult Completed(int workUsed, int slotsProcessed) => new(workUsed, slotsProcessed, true);
 }
