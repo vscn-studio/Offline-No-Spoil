@@ -30,6 +30,7 @@
 
     <h3>2.2 玩家随身库存</h3>
     <p>默认仅处理 <code>hotbar</code> 和 <code>backpack</code>。玩家断线后，模组记录游戏内日历时间；玩家下次完整进入服务器时，快捷栏和背包中所有非空槽位会被分批处理，跳过离线期间的腐败进度。物品 <code>contents</code> 属性中的嵌套食物也会递归处理。槽位数量与嵌套工作量分别受预算限制，避免复杂物品在一个服务器 tick 内占满处理时间。</p>
+    <p>任务在进入服务器时捕获当时的物品引用；之后新获得或替换的物品不会套用旧离线时长。若服务器在该玩家库存任务完成前重启，无法安全验证这些内存引用，未完成的那一段会按正常腐烂处理；重启后的新离线会话仍会正常记录和保护。</p>
     <div style="border-left: 4px solid #e03e2d; padding: 8px 12px; margin: 12px 0; background-color: #fff5f5;">
       <strong>不追溯历史：</strong>模组只能补偿它已经开始记录之后的离线时间。安装前、断线状态尚未成功记录前的时间无法可靠恢复。
     </div>
@@ -124,6 +125,7 @@
   "MaxPendingContainerJobs": 20000,
   "MaxDeferredContainerJobs": 20000,
   "MaxPendingPlayerJobs": 1024,
+  "MaxDeferredPlayerJobs": 1024,
   "MaxOwnerContainersScheduledPerEvent": 2048,
   "MaxAccessPoliciesPerEvent": 2048,
   "MaxPendingAccessEvents": 4096,
@@ -184,7 +186,7 @@
       <tbody>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerSlotsPerTick</code></td><td style="padding: 6px 8px; vertical-align: top;">64</td><td style="padding: 6px 8px; vertical-align: top;">1 至 4096；每个 50 ms 调度周期最多处理的玩家槽位数。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerWorkPerTick</code></td><td style="padding: 6px 8px; vertical-align: top;">1024</td><td style="padding: 6px 8px; vertical-align: top;">2 至 65536；玩家物品递归检查的工作量预算，与槽位预算同时生效。</td></tr>
-        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerSlotsPerSession</code></td><td style="padding: 6px 8px; vertical-align: top;">512</td><td style="padding: 6px 8px; vertical-align: top;">至少等于每 tick 值，最多 16384；单次上线最多加入队列的玩家槽位数。</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerSlotsPerSession</code></td><td style="padding: 6px 8px; vertical-align: top;">512</td><td style="padding: 6px 8px; vertical-align: top;">至少等于每 tick 值，最多 16384；每个调度周期处理该玩家的槽位预算。库存游标会在后续周期继续，绝不会因为该值截断保护。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxContainerSlotsPerTick</code></td><td style="padding: 6px 8px; vertical-align: top;">256</td><td style="padding: 6px 8px; vertical-align: top;">1 至 4096；每个调度周期最多处理的容器槽位成本。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxContainerWorkPerTick</code></td><td style="padding: 6px 8px; vertical-align: top;">4096</td><td style="padding: 6px 8px; vertical-align: top;">2 至 65536；容器物品递归检查的工作量预算。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxSlotsPerContainer</code></td><td style="padding: 6px 8px; vertical-align: top;">256</td><td style="padding: 6px 8px; vertical-align: top;">1 至 65536；超过后该容器正常腐烂并记录一次警告。</td></tr>
@@ -193,6 +195,7 @@
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPendingContainerJobs</code></td><td style="padding: 6px 8px; vertical-align: top;">20000</td><td style="padding: 6px 8px; vertical-align: top;">100 至 100000；待处理容器任务的队列长度。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxDeferredContainerJobs</code></td><td style="padding: 6px 8px; vertical-align: top;">20000</td><td style="padding: 6px 8px; vertical-align: top;">100 至 100000；主容器队列满时等待重试的容器数。等待时不冻结实时倍率。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPendingPlayerJobs</code></td><td style="padding: 6px 8px; vertical-align: top;">1024</td><td style="padding: 6px 8px; vertical-align: top;">1 至 100000；等待处理的玩家库存会话数。</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxDeferredPlayerJobs</code></td><td style="padding: 6px 8px; vertical-align: top;">1024</td><td style="padding: 6px 8px; vertical-align: top;">1 至 100000；主玩家队列满时，保留登录时库存快照的延后会话数。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxOwnerContainersScheduledPerEvent</code></td><td style="padding: 6px 8px; vertical-align: top;">2048</td><td style="padding: 6px 8px; vertical-align: top;">1 至 8192；一次玩家上线或断线最多主动调度的相关已加载容器数。字段名为兼容旧配置保留。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxAccessPoliciesPerEvent</code></td><td style="padding: 6px 8px; vertical-align: top;">2048</td><td style="padding: 6px 8px; vertical-align: top;">1 至 65536；一次上线、断线或后续分批处理最多推进的访问策略数。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPendingAccessEvents</code></td><td style="padding: 6px 8px; vertical-align: top;">4096</td><td style="padding: 6px 8px; vertical-align: top;">64 至 100000；待处理访问状态事件上限，同一玩家的重复事件会合并为最新状态。</td></tr>

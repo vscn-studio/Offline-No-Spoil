@@ -26,6 +26,7 @@ public sealed class OfflineNoSpoilConfig
     public int MaxPendingContainerJobs { get; set; } = 20000;
     public int MaxDeferredContainerJobs { get; set; } = 20000;
     public int MaxPendingPlayerJobs { get; set; } = 1024;
+    public int MaxDeferredPlayerJobs { get; set; } = 1024;
     public int MaxOwnerContainersScheduledPerEvent { get; set; } = 2048;
     public int MaxAccessPoliciesPerEvent { get; set; } = 2048;
     public int MaxPendingAccessEvents { get; set; } = 4096;
@@ -76,6 +77,7 @@ public sealed class OfflineNoSpoilConfig
         MaxPendingContainerJobs = Math.Clamp(MaxPendingContainerJobs, 100, 100000);
         MaxDeferredContainerJobs = Math.Clamp(MaxDeferredContainerJobs, 100, 100000);
         MaxPendingPlayerJobs = Math.Clamp(MaxPendingPlayerJobs, 1, 100000);
+        MaxDeferredPlayerJobs = Math.Clamp(MaxDeferredPlayerJobs, 1, 100000);
         MaxOwnerContainersScheduledPerEvent = Math.Clamp(MaxOwnerContainersScheduledPerEvent, 1, 8192);
         MaxAccessPoliciesPerEvent = Math.Clamp(MaxAccessPoliciesPerEvent, 1, 65536);
         MaxPendingAccessEvents = Math.Clamp(MaxPendingAccessEvents, 64, 100000);

@@ -22,6 +22,12 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     private readonly Queue<OfflineNoSpoilContainerBehavior> deferredContainerJobs = new();
     private readonly HashSet<OfflineNoSpoilContainerBehavior> deferredContainerSet = new();
     private readonly Queue<PlayerInventoryJob> playerJobs = new();
+    private readonly Dictionary<string, int> activePlayerJobRevisions = new(StringComparer.Ordinal);
+    private readonly Queue<PlayerInventoryContinuation> pendingPlayerContinuations = new();
+    private readonly Dictionary<string, PlayerInventoryContinuation> pendingPlayerContinuationsByUid = new(StringComparer.Ordinal);
+    private readonly HashSet<string> pendingPlayerContinuationQueuedUids = new(StringComparer.Ordinal);
+    private readonly Queue<string> stalePlayerContinuationUids = new();
+    private readonly HashSet<string> stalePlayerContinuationSet = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<OfflineNoSpoilContainerBehavior>> containersByAccessPolicy = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<OfflineNoSpoilContainerBehavior>> containersByViewer = new(StringComparer.Ordinal);
     private readonly Dictionary<int, int> onlineMembersByGroup = new();
@@ -99,6 +105,12 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         deferredContainerJobs.Clear();
         deferredContainerSet.Clear();
         playerJobs.Clear();
+        activePlayerJobRevisions.Clear();
+        pendingPlayerContinuations.Clear();
+        pendingPlayerContinuationsByUid.Clear();
+        pendingPlayerContinuationQueuedUids.Clear();
+        stalePlayerContinuationUids.Clear();
+        stalePlayerContinuationSet.Clear();
         containersByAccessPolicy.Clear();
         containersByViewer.Clear();
         onlineMembersByGroup.Clear();
@@ -430,7 +442,16 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             QueueAccessStateChanged(player);
             if (!Config.Enabled || !Config.ProtectPlayerInventory)
             {
-                tracker.CompleteOnlineSession(player.PlayerUID, result.Revision);
+                if (result.SessionNeedsReconciliation)
+                    tracker.CompleteOnlineSession(player.PlayerUID, result.Revision);
+                return;
+            }
+
+            if (!result.SessionNeedsReconciliation)
+            {
+                // A duplicate login event may arrive while the existing job
+                // is still queued. Keep that job alive and avoid completing
+                // its session from the duplicate event.
                 return;
             }
 
@@ -440,7 +461,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
                 tracker.CompleteOnlineSession(player.PlayerUID, result.Revision);
                 return;
             }
-            EnqueuePlayerInventory(player, result.Revision, skippedHours);
+            CaptureAndEnqueuePlayerInventory(player, result.Revision, skippedHours);
         }
         catch (Exception exception)
         {
@@ -455,6 +476,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         {
             if (tracker.MarkOffline(player.PlayerUID, CurrentHours) == 0)
                 WarnOnce($"player-state-capacity:{player.PlayerUID}", $"Player offline-state capacity is full; {player.PlayerName}'s offline session cannot be recorded until capacity is increased or completed records are reclaimed.");
+            DiscardPendingPlayerContinuation(player.PlayerUID);
             RemoveOnlineGroupMemberships(player);
             QueueAccessStateChanged(player);
             RemoveDisconnectedViewer(player.PlayerUID);
@@ -474,6 +496,8 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         }
         PromoteDeferredContainerJobs();
         ProcessAccessEventContinuations();
+        ProcessPendingPlayerContinuations();
+        ProcessStalePlayerContinuations();
         ProcessPlayerJobs();
         ProcessContainerJobs();
         ProcessAccessPolicyJobs();
@@ -484,49 +508,78 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         if (reconciler is null) return;
         int slotBudget = Config.MaxPlayerSlotsPerTick;
         int workBudget = Config.MaxPlayerWorkPerTick;
-        while (slotBudget > 0 && workBudget > 0 && playerJobs.Count > 0)
+        int jobsThisTick = playerJobs.Count;
+        while (slotBudget > 0 && workBudget > 0 && jobsThisTick-- > 0 && playerJobs.Count > 0)
         {
-            PlayerInventoryJob job = playerJobs.Peek();
-            if (!tracker.IsOnline(job.PlayerUid) || tracker.GetSnapshot(job.PlayerUid, CurrentHours).Revision != job.SessionRevision)
+            PlayerInventoryJob job = playerJobs.Dequeue();
+            if (!tracker.IsOnline(job.PlayerUid))
             {
-                playerJobs.Dequeue();
+                RemoveActivePlayerJob(job);
                 continue;
             }
 
-            SlotSnapshot snapshot = job.Slots[job.NextSlot];
-            int work = Math.Max(1, reconciler.EstimateSlotWork(snapshot.OriginalStack));
-            if (work > workBudget)
+            PlayerSnapshot playerState = tracker.GetSnapshot(job.PlayerUid, CurrentHours);
+            if (playerState.Revision != job.SessionRevision)
             {
-                WarnOnce($"player-work-budget:{job.PlayerUid}:{snapshot.Inventory.InventoryID}:{snapshot.Inventory.GetSlotId(snapshot.Slot)}",
-                    $"Skipped a player inventory slot that exceeds the configured per-tick work budget of {Config.MaxPlayerWorkPerTick}; it will use normal perish rates.");
-                job.NextSlot++;
-                slotBudget--;
-                if (job.NextSlot >= job.Slots.Count)
+                RemoveActivePlayerJob(job);
+                continue;
+            }
+
+            int sessionSlotBudget = Config.MaxPlayerSlotsPerSession;
+            bool completed = false;
+            while (sessionSlotBudget-- > 0 && slotBudget > 0 && workBudget > 0)
+            {
+                if (!TryGetNextPlayerSlot(job, out SlotSnapshot snapshot))
                 {
-                    playerJobs.Dequeue();
-                    tracker.CompleteOnlineSession(job.PlayerUid, job.SessionRevision);
+                    completed = true;
+                    break;
                 }
-                continue;
+
+                int work = Math.Max(1, reconciler.EstimateSlotWork(snapshot.OriginalStack));
+                if (work > workBudget)
+                {
+                    if (work <= Config.MaxPlayerWorkPerTick)
+                    {
+                        // The slot fits a fresh tick but not the remaining
+                        // budget in this one. Keep it pending instead of
+                        // silently forfeiting its offline protection.
+                        job.PendingSlot = snapshot;
+                        break;
+                    }
+
+                    WarnOnce($"player-work-budget:{job.PlayerUid}:{snapshot.Inventory.InventoryID}:{snapshot.Inventory.GetSlotId(snapshot.Slot)}",
+                        $"Skipped a player inventory slot that exceeds the configured per-tick work budget of {Config.MaxPlayerWorkPerTick}; it will use normal perish rates.");
+                    job.CommitPendingSlot();
+                    slotBudget--;
+                    continue;
+                }
+
+                slotBudget--;
+                workBudget -= work;
+                try
+                {
+                    if (ReferenceEquals(snapshot.Slot.Itemstack, snapshot.OriginalStack))
+                        reconciler.ReconcilePlayerSlot(snapshot.Slot, snapshot.Inventory, job.SkippedHours);
+                }
+                catch (Exception exception)
+                {
+                    WarnOnce($"player-slot:{job.PlayerUid}:{snapshot.Inventory.InventoryID}:{snapshot.Inventory.GetSlotId(snapshot.Slot)}",
+                        $"Skipped a malformed player inventory slot for {job.PlayerUid}: {exception.Message}");
+                }
+                job.CommitPendingSlot();
             }
 
-            job.NextSlot++;
-            slotBudget--;
-            workBudget -= work;
-            try
+            if (completed || job.IsExhausted)
             {
-                if (ReferenceEquals(snapshot.Slot.Itemstack, snapshot.OriginalStack))
-                    reconciler.ReconcilePlayerSlot(snapshot.Slot, snapshot.Inventory, job.SkippedHours);
-            }
-            catch (Exception exception)
-            {
-                WarnOnce($"player-slot:{job.PlayerUid}:{snapshot.Inventory.InventoryID}:{snapshot.Inventory.GetSlotId(snapshot.Slot)}",
-                    $"Skipped a malformed player inventory slot for {job.PlayerUid}: {exception.Message}");
-            }
-
-            if (job.NextSlot >= job.Slots.Count)
-            {
-                playerJobs.Dequeue();
+                RemoveActivePlayerJob(job);
                 tracker.CompleteOnlineSession(job.PlayerUid, job.SessionRevision);
+            }
+            else
+            {
+                // A job is visited at most once per tick.  This makes
+                // MaxPlayerSlotsPerSession a fairness/yield budget rather
+                // than a hard cap that can leave later slots unprotected.
+                playerJobs.Enqueue(job);
             }
         }
     }
@@ -567,33 +620,143 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         }
     }
 
-    private void EnqueuePlayerInventory(IServerPlayer player, int revision, double skippedHours)
+    private void CaptureAndEnqueuePlayerInventory(IServerPlayer player, int revision, double skippedHours)
     {
-        if (playerJobs.Count >= Config.MaxPendingPlayerJobs)
-        {
-            WarnOnce("player-queue-full", "Player inventory queue reached its safety limit; additional sessions are skipped instead of blocking the server tick.");
-            tracker.CompleteOnlineSession(player.PlayerUID, revision);
+        // PlayerNowPlaying can be raised more than once while a session is
+        // still being reconciled. Keep one job per revision so duplicate
+        // events cannot apply the same offline interval twice.
+        if (activePlayerJobRevisions.TryGetValue(player.PlayerUID, out int activeRevision) &&
+            activeRevision == revision)
             return;
-        }
+        if (pendingPlayerContinuationsByUid.TryGetValue(player.PlayerUID, out PlayerInventoryContinuation? pending) &&
+            pending.SessionRevision == revision)
+            return;
 
         var supportedClasses = new HashSet<string>(Config.PlayerInventoryClasses, StringComparer.OrdinalIgnoreCase);
-        var slots = new List<SlotSnapshot>(Math.Min(Config.MaxPlayerSlotsPerSession, 64));
+        var slots = new List<SlotSnapshot>();
         foreach (IInventory inventory in player.InventoryManager.Inventories.Values)
         {
             if (inventory is not InventoryBase inventoryBase || !supportedClasses.Contains(inventory.ClassName)) continue;
-            foreach (ItemSlot slot in inventory)
-            {
-                if (slot.Itemstack is null) continue;
+            // Capture the login-time stack reference for every slot. The
+            // queue can drain over many ticks, but newly acquired items must
+            // not inherit the previous offline interval.
+            foreach (ItemSlot slot in inventoryBase)
                 slots.Add(new SlotSnapshot(inventoryBase, slot, slot.Itemstack));
-                if (slots.Count >= Config.MaxPlayerSlotsPerSession) break;
-            }
-            if (slots.Count >= Config.MaxPlayerSlotsPerSession) break;
         }
 
         if (slots.Count > 0)
-            playerJobs.Enqueue(new PlayerInventoryJob(player.PlayerUID, revision, skippedHours, slots));
+        {
+            var job = new PlayerInventoryJob(player.PlayerUID, revision, skippedHours, slots);
+            EnqueuePlayerJobOrContinuation(job);
+        }
         else
+        {
             tracker.CompleteOnlineSession(player.PlayerUID, revision);
+        }
+    }
+
+    private void EnqueuePlayerJobOrContinuation(PlayerInventoryJob job)
+    {
+        if (playerJobs.Count < Config.MaxPendingPlayerJobs)
+        {
+            playerJobs.Enqueue(job);
+            activePlayerJobRevisions[job.PlayerUid] = job.SessionRevision;
+            return;
+        }
+
+        // Keep the login-time snapshot in a separate bounded continuation
+        // queue. Retrying by re-reading a later live inventory would allow
+        // items acquired after login to inherit an older offline interval.
+        if (!pendingPlayerContinuationsByUid.ContainsKey(job.PlayerUid) &&
+            pendingPlayerContinuationsByUid.Count >= Config.MaxDeferredPlayerJobs)
+        {
+            WarnOnce("player-deferred-queue-full", "Deferred player inventory queue reached its safety limit; this login session will use normal perish rates.");
+            tracker.CompleteOnlineSession(job.PlayerUid, job.SessionRevision);
+            return;
+        }
+        var continuation = new PlayerInventoryContinuation(job);
+        pendingPlayerContinuationsByUid[job.PlayerUid] = continuation;
+        if (pendingPlayerContinuationQueuedUids.Add(job.PlayerUid))
+            pendingPlayerContinuations.Enqueue(continuation);
+        WarnOnce("player-queue-full", "Player inventory queue reached its safety limit; login-time inventory snapshots remain pending and will be retried after the queue drains.");
+    }
+
+    private void ProcessPendingPlayerContinuations()
+    {
+        while (playerJobs.Count < Config.MaxPendingPlayerJobs && pendingPlayerContinuations.Count > 0)
+        {
+            PlayerInventoryContinuation continuation = pendingPlayerContinuations.Dequeue();
+            pendingPlayerContinuationQueuedUids.Remove(continuation.PlayerUid);
+            if (!pendingPlayerContinuationsByUid.TryGetValue(continuation.PlayerUid, out PlayerInventoryContinuation? latest) ||
+                latest.SessionRevision != continuation.SessionRevision)
+            {
+                // A fast disconnect/reconnect can replace this player's
+                // snapshot while an older queue entry is still waiting.
+                // Re-queue the current revision after discarding the stale
+                // entry so the new session cannot become unreachable.
+                if (latest is not null && pendingPlayerContinuationQueuedUids.Add(latest.PlayerUid))
+                    pendingPlayerContinuations.Enqueue(latest);
+                continue;
+            }
+
+            if (!tracker.IsOnline(continuation.PlayerUid) ||
+                tracker.GetSnapshot(continuation.PlayerUid, CurrentHours).Revision != continuation.SessionRevision)
+            {
+                pendingPlayerContinuationsByUid.Remove(continuation.PlayerUid);
+                continue;
+            }
+
+            playerJobs.Enqueue(continuation.Job);
+            activePlayerJobRevisions[continuation.PlayerUid] = continuation.SessionRevision;
+            pendingPlayerContinuationsByUid.Remove(continuation.PlayerUid);
+        }
+    }
+
+    private void ProcessStalePlayerContinuations()
+    {
+        while (stalePlayerContinuationUids.Count > 0)
+        {
+            string playerUid = stalePlayerContinuationUids.Dequeue();
+            stalePlayerContinuationSet.Remove(playerUid);
+            if (!pendingPlayerContinuationsByUid.TryGetValue(playerUid, out PlayerInventoryContinuation? continuation))
+                continue;
+            if (tracker.IsOnline(playerUid) &&
+                tracker.GetSnapshot(playerUid, CurrentHours).Revision == continuation.SessionRevision)
+                continue;
+            pendingPlayerContinuationsByUid.Remove(playerUid);
+        }
+    }
+
+    private static bool TryGetNextPlayerSlot(PlayerInventoryJob job, out SlotSnapshot snapshot)
+    {
+        if (job.PendingSlot is SlotSnapshot pending)
+        {
+            snapshot = pending;
+            return true;
+        }
+
+        while (job.SlotIndex < job.Slots.Count)
+        {
+            snapshot = job.Slots[job.SlotIndex++];
+            if (snapshot.OriginalStack is null) continue;
+            job.PendingSlot = snapshot;
+            return true;
+        }
+
+        snapshot = default;
+        return false;
+    }
+
+    private void RemoveActivePlayerJob(PlayerInventoryJob job)
+    {
+        if (activePlayerJobRevisions.TryGetValue(job.PlayerUid, out int revision) && revision == job.SessionRevision)
+            activePlayerJobRevisions.Remove(job.PlayerUid);
+    }
+
+    private void DiscardPendingPlayerContinuation(string playerUid)
+    {
+        if (!pendingPlayerContinuationsByUid.ContainsKey(playerUid) || !stalePlayerContinuationSet.Add(playerUid)) return;
+        stalePlayerContinuationUids.Enqueue(playerUid);
     }
 
     private void QueueAccessStateChanged(IPlayer player)
@@ -914,7 +1077,26 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         internal int SessionRevision { get; }
         internal double SkippedHours { get; }
         internal List<SlotSnapshot> Slots { get; }
-        internal int NextSlot { get; set; }
+        internal int SlotIndex { get; set; }
+        internal SlotSnapshot? PendingSlot { get; set; }
+        internal bool IsExhausted => SlotIndex >= Slots.Count && PendingSlot is null;
+
+        internal void CommitPendingSlot()
+        {
+            PendingSlot = null;
+        }
+    }
+
+    private sealed class PlayerInventoryContinuation
+    {
+        internal PlayerInventoryContinuation(PlayerInventoryJob job)
+        {
+            Job = job;
+        }
+
+        internal PlayerInventoryJob Job { get; }
+        internal string PlayerUid => Job.PlayerUid;
+        internal int SessionRevision => Job.SessionRevision;
     }
 
     private readonly record struct AccessPolicyUpdateJob(string PolicyKey);
@@ -924,5 +1106,5 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         int[] GroupIds,
         string? AfterPolicyKey = null);
 
-    private readonly record struct SlotSnapshot(InventoryBase Inventory, ItemSlot Slot, ItemStack OriginalStack);
+    private readonly record struct SlotSnapshot(InventoryBase Inventory, ItemSlot Slot, ItemStack? OriginalStack);
 }

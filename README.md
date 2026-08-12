@@ -29,6 +29,8 @@
 
 模组在玩家离线时记录游戏内日历时间。玩家下次完全进入游戏后，快捷栏和背包中的非空槽位会加入分批处理队列，并完全跳过离线期间产生的腐败进度。
 
+队列始终使用玩家进入时捕获的物品引用，因此随后新获得或替换的物品不会误继承旧离线时长。服务器在玩家库存任务尚未完成时重启，无法安全验证该内存快照，该未完成时段会按正常腐烂回退；重启后的新离线会话仍会正常记录和保护。
+
 模组只能补偿安装并成功记录玩家断线之后的离线时段，不能可靠推算安装前已经发生的离线时间。
 
 ### 领地容器
@@ -77,7 +79,7 @@
 | `MaxContainerSkippedHours` | `null` | 单次容器最多跳过的游戏小时数；`null` 不限制。 |
 | `MaxPlayerSlotsPerTick` | `64` | 每个 50 ms 调度周期最多处理的玩家槽位数。 |
 | `MaxPlayerWorkPerTick` | `1024` | 每个调度周期的玩家嵌套物品工作量预算。 |
-| `MaxPlayerSlotsPerSession` | `512` | 单个玩家每次上线最多加入队列的槽位数。 |
+| `MaxPlayerSlotsPerSession` | `512` | 单个玩家每个调度周期最多处理的槽位数；超过后会由同一会话游标在后续周期继续，不会截断保护。 |
 | `MaxContainerSlotsPerTick` | `256` | 每个调度周期最多处理的容器槽位成本。 |
 | `MaxContainerWorkPerTick` | `4096` | 每个调度周期的容器嵌套物品工作量预算。 |
 | `MaxSlotsPerContainer` | `256` | 单个容器允许处理的最大槽位数。 |
@@ -86,6 +88,7 @@
 | `MaxPendingContainerJobs` | `20000` | 容器待处理队列的最大长度。 |
 | `MaxDeferredContainerJobs` | `20000` | 预留给主队列已满后的有界延后重试容量。 |
 | `MaxPendingPlayerJobs` | `1024` | 玩家库存待处理队列的最大长度。 |
+| `MaxDeferredPlayerJobs` | `1024` | 主玩家队列满时保留登录时库存快照的延后队列上限。 |
 | `MaxOwnerContainersScheduledPerEvent` | `2048` | 一次玩家上线或断线事件最多调度的相关容器数。字段名为兼容旧配置而保留。 |
 | `MaxAccessPoliciesPerEvent` | `2048` | 一次上线、断线或后续分批处理最多推进的访问策略数。 |
 | `MaxPendingAccessEvents` | `4096` | 待处理访问状态事件的最大数量；同一玩家会合并为最新事件。 |

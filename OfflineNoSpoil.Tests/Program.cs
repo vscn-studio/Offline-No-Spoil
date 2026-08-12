@@ -5,6 +5,7 @@ var tests = new (string Name, Action Run)[]
 {
     ("glob matcher", TestGlobMatcher),
     ("offline tracker", TestOfflineTracker),
+    ("offline tracker pending session", TestOfflineTrackerPendingSession),
     ("offline tracker capacity and ttl", TestOfflineTrackerCapacityAndTtl),
     ("offline tracker persistence", TestOfflineTrackerPersistence),
     ("land claim access policy", TestLandClaimAccessPolicy),
@@ -66,6 +67,42 @@ static void TestOfflineTrackerPersistence()
     AssertNear(20, restored.GetSnapshot("player", 160).TotalOfflineHours);
 }
 
+static void TestOfflineTrackerPendingSession()
+{
+    var tracker = new OfflinePlayerTracker();
+    tracker.MarkOnline("player", 0);
+    tracker.MarkOffline("player", 10);
+
+    OnlineResult first = tracker.MarkOnline("player", 30);
+    Assert(first.SessionNeedsReconciliation);
+    AssertNear(20, first.OfflineSessionHours);
+    int revision = first.Revision;
+
+    // Duplicate login notifications must be idempotent while the inventory
+    // queue is still draining.
+    OnlineResult duplicate = tracker.MarkOnline("player", 31);
+    Assert(duplicate.SessionNeedsReconciliation);
+    Assert(duplicate.Revision == revision);
+    AssertNear(20, duplicate.OfflineSessionHours);
+
+    OfflineStateStore store = tracker.Export(31);
+    var restored = new OfflinePlayerTracker();
+    restored.Import(store, 31);
+    OnlineResult afterRestart = restored.MarkOnline("player", 40);
+    AssertNear(0, afterRestart.OfflineSessionHours);
+    Assert(!afterRestart.SessionNeedsReconciliation);
+
+    // An interrupted login clears its unfinished reconciliation interval;
+    // only the following, real offline interval can be protected next time.
+    var interrupted = new OfflinePlayerTracker();
+    interrupted.MarkOnline("player", 0);
+    interrupted.MarkOffline("player", 10);
+    interrupted.MarkOnline("player", 30);
+    interrupted.MarkOffline("player", 35);
+    OnlineResult resumed = interrupted.MarkOnline("player", 50);
+    AssertNear(15, resumed.OfflineSessionHours);
+}
+
 static void TestOfflineTrackerCapacityAndTtl()
 {
     var config = new OfflineNoSpoilConfig
@@ -96,7 +133,7 @@ static void TestOfflineTrackerCapacityAndTtl()
             ["stale"] = new PersistedPlayerState { IsOffline = false, LastReferencedHours = 0 }
         }
     }, 1);
-    Assert(restored.RemoveIdleStates(6) == 1);
+    Assert(restored.Count == 0);
 }
 
 static void TestLandClaimAccessPolicy()
@@ -437,6 +474,7 @@ static void TestConfigurationLimits()
         MaxAccessPolicies = -5,
         MaxAccessPoliciesPerPrincipal = 100000,
         MaxAccessPolicyPrincipalReferences = -1,
+        MaxDeferredPlayerJobs = 0,
         MaxClaimPolicyPrincipals = 100000,
         AccessPolicyIdleHours = double.NaN,
         MaxStateBytes = int.MaxValue
@@ -449,6 +487,7 @@ static void TestConfigurationLimits()
     Assert(config.MaxAccessPolicies == 1);
     Assert(config.MaxAccessPoliciesPerPrincipal == 65536);
     Assert(config.MaxAccessPolicyPrincipalReferences == 1);
+    Assert(config.MaxDeferredPlayerJobs == 1);
     Assert(config.MaxClaimPolicyPrincipals == 65536);
     AssertNear(720, config.AccessPolicyIdleHours);
     Assert(config.MaxStateBytes == 128 * 1024 * 1024);

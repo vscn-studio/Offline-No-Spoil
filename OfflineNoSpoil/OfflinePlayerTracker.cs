@@ -36,13 +36,35 @@ internal sealed class OfflinePlayerTracker
             // A player without a prior disconnect has no offline interval to reconcile.
             // It does not need a stored state until it later disconnects.
             onlinePlayers.Add(playerUid);
-            return new OnlineResult(0, 0);
+            return new OnlineResult(0, 0, false);
         }
 
-        double sessionHours = state.IsOffline ? Elapsed(state.OfflineSinceHours, now) : 0;
-        if (state.IsOffline)
+        // A second PlayerNowPlaying event can arrive while the first login's
+        // inventory job is still queued.  Keep returning the same pending
+        // session instead of allowing the caller to complete/remove it.
+        if (!state.IsOffline && state.PendingOfflineSessionHours > 0.000001)
+        {
+            state.LastReferencedHours = SanitizeNow(now);
+            onlinePlayers.Add(playerUid);
+            return new OnlineResult(
+                state.PendingOfflineSessionHours,
+                state.Revision,
+                true);
+        }
+
+        if (!state.IsOffline)
+        {
+            state.LastReferencedHours = SanitizeNow(now);
+            onlinePlayers.Add(playerUid);
+            return new OnlineResult(0, state.Revision, false);
+        }
+
+        bool wasOffline = state.IsOffline;
+        double sessionHours = wasOffline ? Elapsed(state.OfflineSinceHours, now) : 0;
+        if (wasOffline)
         {
             state.TotalCompletedOfflineHours = SafeAdd(state.TotalCompletedOfflineHours, sessionHours);
+            state.PendingOfflineSessionHours = sessionHours;
             state.IsOffline = false;
             state.OfflineSinceHours = 0;
             state.Revision++;
@@ -51,7 +73,10 @@ internal sealed class OfflinePlayerTracker
 
         state.LastReferencedHours = SanitizeNow(now);
         onlinePlayers.Add(playerUid);
-        return new OnlineResult(sessionHours, state.Revision);
+        return new OnlineResult(
+            sessionHours,
+            state.Revision,
+            wasOffline && sessionHours > 0.000001);
     }
 
     internal int MarkOffline(string playerUid, double now)
@@ -78,6 +103,10 @@ internal sealed class OfflinePlayerTracker
             state.Revision++;
             state.CompletionEligible = false;
         }
+
+        // The previous online reconciliation was interrupted. Its interval
+        // must not be added to the next offline session.
+        state.PendingOfflineSessionHours = 0;
 
         state.LastReferencedHours = SanitizeNow(now);
 
@@ -112,6 +141,10 @@ internal sealed class OfflinePlayerTracker
         var store = new OfflineStateStore();
         foreach ((string uid, PlayerState state) in states)
         {
+            // An online reconciliation owns in-memory ItemStack references.
+            // It cannot safely survive a restart, so only genuine offline
+            // baselines are persisted.
+            if (!state.IsOffline) continue;
             store.Players[uid] = new PersistedPlayerState
             {
                 TotalCompletedOfflineHours = state.TotalCompletedOfflineHours,
@@ -128,7 +161,9 @@ internal sealed class OfflinePlayerTracker
     {
         double currentHours = SanitizeNow(now);
         string[] expired = states
-            .Where(pair => pair.Value.CompletionEligible && !onlinePlayers.Contains(pair.Key) && currentHours >= pair.Value.LastReferencedHours && currentHours - pair.Value.LastReferencedHours >= idleHours)
+            .Where(pair => pair.Value.CompletionEligible && pair.Value.PendingOfflineSessionHours <= 0.000001 &&
+                           !onlinePlayers.Contains(pair.Key) && currentHours >= pair.Value.LastReferencedHours &&
+                           currentHours - pair.Value.LastReferencedHours >= idleHours)
             .Select(pair => pair.Key)
             .ToArray();
         foreach (string uid in expired) states.Remove(uid);
@@ -147,19 +182,20 @@ internal sealed class OfflinePlayerTracker
         {
             if (states.Count >= maxTrackedPlayers) break;
             if (string.IsNullOrWhiteSpace(uid) || uid.Length > 256 || persisted is null) continue;
-
+            if (!persisted.IsOffline) continue;
             var state = new PlayerState
             {
                 TotalCompletedOfflineHours = SanitizeNonNegative(persisted.TotalCompletedOfflineHours),
+                // Older saves can contain online records. They are skipped
+                // above because their queued item-reference snapshot cannot
+                // be validated after restart.
                 IsOffline = true,
                 LastReferencedHours = SanitizePersistedReference(persisted.LastReferencedHours, now),
-                CompletionEligible = !persisted.IsOffline,
+                CompletionEligible = false,
                 Revision = 1
             };
 
-            state.OfflineSinceHours = persisted.IsOffline
-                ? SanitizeOfflineSince(persisted.OfflineSinceHours, now)
-                : SanitizeNow(now);
+            state.OfflineSinceHours = SanitizeOfflineSince(persisted.OfflineSinceHours, now);
 
             states[uid] = state;
         }
@@ -171,6 +207,7 @@ internal sealed class OfflinePlayerTracker
         if (!states.TryGetValue(playerUid, out PlayerState? state) ||
             state.IsOffline || !state.CompletionEligible || state.Revision != revision)
             return false;
+        state.PendingOfflineSessionHours = 0;
         states.Remove(playerUid);
         return true;
     }
@@ -214,13 +251,17 @@ internal sealed class OfflinePlayerTracker
         internal double TotalCompletedOfflineHours;
         internal double OfflineSinceHours;
         internal bool IsOffline = true;
+        internal double PendingOfflineSessionHours;
         internal double LastReferencedHours;
         internal int Revision;
         internal bool CompletionEligible;
     }
 }
 
-internal readonly record struct OnlineResult(double OfflineSessionHours, int Revision);
+internal readonly record struct OnlineResult(
+    double OfflineSessionHours,
+    int Revision,
+    bool SessionNeedsReconciliation);
 
 internal readonly record struct PlayerSnapshot(double TotalOfflineHours, bool IsOffline, int Revision);
 

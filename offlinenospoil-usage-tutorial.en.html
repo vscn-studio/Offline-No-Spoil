@@ -26,6 +26,7 @@
 
     <h3>2.2 Player hotbar and backpack</h3>
     <p>By default, only <code>hotbar</code> and <code>backpack</code> inventories are handled. After a player disconnects, the mod records in-game calendar time. When that player fully joins again, non-empty slots are processed in batches and their offline spoilage is skipped. Nested food in an item's <code>contents</code> attribute is also processed recursively. Separate slot and nested-work budgets prevent complex items from consuming one server tick.</p>
+    <p>The task captures item references at login, so items acquired or replaced afterward never inherit an older offline interval. If the server restarts before that inventory task finishes, those in-memory references cannot be verified safely; the unfinished interval falls back to normal spoilage. Later offline sessions are still recorded and protected normally.</p>
     <div style="border-left: 4px solid #e03e2d; padding: 8px 12px; margin: 12px 0; background-color: #fff5f5;"><strong>No historical reconstruction:</strong> the mod can compensate only time it successfully recorded. It cannot reliably restore spoilage from before installation or before a disconnect/protection baseline was recorded.</div>
 
     <h3>2.3 Container categories and subjects</h3>
@@ -116,6 +117,7 @@
   "MaxPendingContainerJobs": 20000,
   "MaxDeferredContainerJobs": 20000,
   "MaxPendingPlayerJobs": 1024,
+  "MaxDeferredPlayerJobs": 1024,
   "MaxOwnerContainersScheduledPerEvent": 2048,
   "MaxAccessPoliciesPerEvent": 2048,
   "MaxPendingAccessEvents": 4096,
@@ -175,7 +177,7 @@
       <tbody>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerSlotsPerTick</code></td><td style="padding: 6px 8px; vertical-align: top;">64</td><td style="padding: 6px 8px; vertical-align: top;">1-4096; player slots processed per 50 ms scheduling cycle.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerWorkPerTick</code></td><td style="padding: 6px 8px; vertical-align: top;">1024</td><td style="padding: 6px 8px; vertical-align: top;">2-65536; recursive item-inspection work for players, applied alongside the slot budget.</td></tr>
-        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerSlotsPerSession</code></td><td style="padding: 6px 8px; vertical-align: top;">512</td><td style="padding: 6px 8px; vertical-align: top;">At least the per-tick value, up to 16384; slots queued for one join.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerSlotsPerSession</code></td><td style="padding: 6px 8px; vertical-align: top;">512</td><td style="padding: 6px 8px; vertical-align: top;">At least the per-tick value, up to 16384; per-cycle slot budget for one player. A resumable inventory cursor continues on later cycles, so this value never truncates protection.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxContainerSlotsPerTick</code></td><td style="padding: 6px 8px; vertical-align: top;">256</td><td style="padding: 6px 8px; vertical-align: top;">1-4096; container-slot cost processed per cycle.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxContainerWorkPerTick</code></td><td style="padding: 6px 8px; vertical-align: top;">4096</td><td style="padding: 6px 8px; vertical-align: top;">2-65536; recursive item-inspection work for containers.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxSlotsPerContainer</code></td><td style="padding: 6px 8px; vertical-align: top;">256</td><td style="padding: 6px 8px; vertical-align: top;">1-65536; over-limit containers spoil normally and log one warning.</td></tr>
@@ -184,6 +186,7 @@
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPendingContainerJobs</code></td><td style="padding: 6px 8px; vertical-align: top;">20000</td><td style="padding: 6px 8px; vertical-align: top;">100-100000; pending container-job queue length.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxDeferredContainerJobs</code></td><td style="padding: 6px 8px; vertical-align: top;">20000</td><td style="padding: 6px 8px; vertical-align: top;">100-100000; containers waiting to retry when the main queue is full. Waiting does not freeze the live multiplier.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPendingPlayerJobs</code></td><td style="padding: 6px 8px; vertical-align: top;">1024</td><td style="padding: 6px 8px; vertical-align: top;">1-100000; pending player-inventory sessions.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxDeferredPlayerJobs</code></td><td style="padding: 6px 8px; vertical-align: top;">1024</td><td style="padding: 6px 8px; vertical-align: top;">1-100000; login-time inventory snapshots retained when the main player queue is full.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxOwnerContainersScheduledPerEvent</code></td><td style="padding: 6px 8px; vertical-align: top;">2048</td><td style="padding: 6px 8px; vertical-align: top;">1-8192; related loaded containers proactively scheduled by one join/disconnect. The legacy name is retained for compatibility.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxAccessPoliciesPerEvent</code></td><td style="padding: 6px 8px; vertical-align: top;">2048</td><td style="padding: 6px 8px; vertical-align: top;">1-65536; policies advanced by one join, disconnect, or follow-up batch.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPendingAccessEvents</code></td><td style="padding: 6px 8px; vertical-align: top;">4096</td><td style="padding: 6px 8px; vertical-align: top;">64-100000; pending access-state events. Repeated events for one player are merged to the latest state.</td></tr>
