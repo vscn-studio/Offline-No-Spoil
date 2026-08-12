@@ -6,8 +6,8 @@
   "authors": [
     "VSCN-Studio"
   ],
-  "description": "Safely preserves perishable food in offline player inventories and owned storage containers.",
-  "version": "1.0.0",
+  "description": "Preserves perishable food in offline player inventories and configured storage containers.",
+  "version": "1.2.0",
   "side": "Server",
   "requiredOnClient": false,
   "requiredOnServer": true,

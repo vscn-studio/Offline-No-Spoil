@@ -154,8 +154,9 @@ internal readonly record struct PlayerSnapshot(double TotalOfflineHours, bool Is
 
 internal sealed class OfflineStateStore
 {
-    public int Version { get; set; } = 1;
+    public int Version { get; set; } = 3;
     public Dictionary<string, PersistedPlayerState> Players { get; set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, PersistedAccessPolicyState> AccessPolicies { get; set; } = new(StringComparer.Ordinal);
 }
 
 internal sealed class PersistedPlayerState

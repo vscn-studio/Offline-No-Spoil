@@ -17,9 +17,10 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     private const int MaxStateBytes = 16 * 1024 * 1024;
 
     private readonly OfflinePlayerTracker tracker = new();
+    private readonly AccessPolicyTracker accessPolicyTracker = new();
     private readonly Queue<OfflineNoSpoilContainerBehavior> containerJobs = new();
     private readonly Queue<PlayerInventoryJob> playerJobs = new();
-    private readonly Dictionary<string, HashSet<OfflineNoSpoilContainerBehavior>> containersByOwner = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<OfflineNoSpoilContainerBehavior>> containersByAccessPolicy = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<OfflineNoSpoilContainerBehavior>> containersByViewer = new(StringComparer.Ordinal);
     private readonly HashSet<string> emittedWarnings = new(StringComparer.Ordinal);
     private ICoreServerAPI? serverApi;
@@ -65,7 +66,6 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         api.Event.GameWorldSave += OnGameWorldSave;
         api.Event.PlayerNowPlaying += OnPlayerNowPlaying;
         api.Event.PlayerDisconnect += OnPlayerDisconnect;
-        api.Event.DidPlaceBlock += OnBlockPlaced;
         tickListenerId = api.Event.RegisterGameTickListener(OnServerTick, 50);
 
         api.Logger.Notification("[OfflineNoSpoil] Loaded. Work is budgeted and successful item/container operations are not logged.");
@@ -79,13 +79,12 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             serverApi.Event.GameWorldSave -= OnGameWorldSave;
             serverApi.Event.PlayerNowPlaying -= OnPlayerNowPlaying;
             serverApi.Event.PlayerDisconnect -= OnPlayerDisconnect;
-            serverApi.Event.DidPlaceBlock -= OnBlockPlaced;
             if (tickListenerId != 0) serverApi.Event.UnregisterGameTickListener(tickListenerId);
         }
 
         containerJobs.Clear();
         playerJobs.Clear();
-        containersByOwner.Clear();
+        containersByAccessPolicy.Clear();
         containersByViewer.Clear();
         base.Dispose();
     }
@@ -96,6 +95,47 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     }
 
     internal bool IsPlayerOnline(string playerUid) => tracker.IsOnline(playerUid);
+
+    internal bool TryResolveContainerPolicy(
+        Vintagestory.API.MathTools.BlockPos position,
+        string? lastOpenerUid,
+        out ContainerAccessPolicy? policy,
+        out AccessPolicySnapshot snapshot)
+    {
+        policy = null;
+        snapshot = default;
+        if (serverApi is null) return false;
+
+        try
+        {
+            LandClaim[] claims = serverApi.World.Claims.Get(position) ?? Array.Empty<LandClaim>();
+            if (!TryCreateContainerPolicy(position, claims, lastOpenerUid, out policy)) return false;
+            bool online = HasAuthorizedPlayerOnline(policy!);
+            if (!accessPolicyTracker.EnsurePolicy(policy!, CurrentHours, online)) return false;
+            return accessPolicyTracker.TryGetCurrentSnapshot(policy!.Key, CurrentHours, out snapshot);
+        }
+        catch (Exception exception)
+        {
+            WarnOnce($"claim:{position}", $"Failed to resolve container protection at {position}; affected containers will use normal perish rates: {exception.Message}");
+            policy = null;
+            snapshot = default;
+            return false;
+        }
+    }
+
+    internal bool TryGetAccessPolicySnapshot(string policyKey, out AccessPolicySnapshot snapshot)
+    {
+        snapshot = default;
+        try
+        {
+            return accessPolicyTracker.TryGetCurrentSnapshot(policyKey, CurrentHours, out snapshot);
+        }
+        catch (Exception exception)
+        {
+            WarnOnce($"policy:{policyKey}", $"Failed to evaluate a container access policy; affected containers will use normal perish rates: {exception.Message}");
+            return false;
+        }
+    }
 
     internal bool IsContainerEligible(string blockCode)
     {
@@ -108,19 +148,19 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         return CalculateSkippedHours(protectedHours, Config.ContainerSpoilMultiplier, Config.MaxContainerSkippedHours);
     }
 
-    internal void RegisterOwner(string playerUid, OfflineNoSpoilContainerBehavior behavior)
+    internal void RegisterAccessPolicy(string policyKey, OfflineNoSpoilContainerBehavior behavior)
     {
-        if (!containersByOwner.TryGetValue(playerUid, out HashSet<OfflineNoSpoilContainerBehavior>? values))
+        if (!containersByAccessPolicy.TryGetValue(policyKey, out HashSet<OfflineNoSpoilContainerBehavior>? values))
         {
             values = new HashSet<OfflineNoSpoilContainerBehavior>();
-            containersByOwner[playerUid] = values;
+            containersByAccessPolicy[policyKey] = values;
         }
         values.Add(behavior);
     }
 
-    internal void UnregisterOwner(string playerUid, OfflineNoSpoilContainerBehavior behavior)
+    internal void UnregisterAccessPolicy(string policyKey, OfflineNoSpoilContainerBehavior behavior)
     {
-        RemoveIndexedValue(containersByOwner, playerUid, behavior);
+        RemoveIndexedValue(containersByAccessPolicy, policyKey, behavior);
     }
 
     internal void RegisterViewer(string playerUid, OfflineNoSpoilContainerBehavior behavior)
@@ -143,8 +183,8 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         if (behavior.IsQueued || !behavior.IsActive) return true;
         if (containerJobs.Count >= Config.MaxPendingContainerJobs)
         {
-            behavior.FailClosed();
-            WarnOnce("container-queue-full", "Container reconciliation queue reached its safety limit. New affected containers are frozen instead of being processed synchronously.");
+            behavior.DisableProtection();
+            WarnOnce("container-queue-full", "Container reconciliation queue reached its safety limit. New affected containers will use normal perish rates.");
             return false;
         }
 
@@ -190,16 +230,20 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             if (data is null || data.Length == 0)
             {
                 tracker.Import(null, CurrentHours);
+                accessPolicyTracker.Import(null, CurrentHours);
                 return;
             }
             if (data.Length > MaxStateBytes) throw new InvalidOperationException("Persisted state exceeds the 16 MiB safety limit.");
 
             string json = Encoding.UTF8.GetString(data);
-            tracker.Import(JsonConvert.DeserializeObject<OfflineStateStore>(json), CurrentHours);
+            OfflineStateStore? store = JsonConvert.DeserializeObject<OfflineStateStore>(json);
+            tracker.Import(store, CurrentHours);
+            accessPolicyTracker.Import(store?.AccessPolicies, CurrentHours);
         }
         catch (Exception exception)
         {
             tracker.Import(null, CurrentHours);
+            accessPolicyTracker.Import(null, CurrentHours);
             serverApi.Logger.Error($"[OfflineNoSpoil] Failed to load player offline state; starting with an empty state. {exception}");
         }
     }
@@ -209,7 +253,9 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         if (serverApi is null) return;
         try
         {
-            string json = JsonConvert.SerializeObject(tracker.Export(), Formatting.None);
+            OfflineStateStore store = tracker.Export();
+            store.AccessPolicies = accessPolicyTracker.Export(CurrentHours);
+            string json = JsonConvert.SerializeObject(store, Formatting.None);
             byte[] data = Encoding.UTF8.GetBytes(json);
             if (data.Length > MaxStateBytes) throw new InvalidOperationException("Player state exceeds the 16 MiB safety limit.");
             serverApi.WorldManager.SaveGame.StoreData(StateDataKey, data);
@@ -226,13 +272,10 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         try
         {
             OnlineResult result = tracker.MarkOnline(player.PlayerUID, CurrentHours);
-            NotifyOwnerStateChanged(player.PlayerUID);
+            NotifyAccessStateChanged(player);
             if (!Config.Enabled || !Config.ProtectPlayerInventory) return;
 
-            double skippedHours = CalculateSkippedHours(
-                result.OfflineSessionHours,
-                Config.PlayerInventorySpoilMultiplier,
-                Config.MaxPlayerSkippedHours);
+            double skippedHours = CalculateSkippedHours(result.OfflineSessionHours, 0, null);
             if (skippedHours <= 0.000001) return;
             EnqueuePlayerInventory(player, result.Revision, skippedHours);
         }
@@ -248,26 +291,12 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         try
         {
             tracker.MarkOffline(player.PlayerUID, CurrentHours);
-            NotifyOwnerStateChanged(player.PlayerUID);
+            NotifyAccessStateChanged(player);
             RemoveDisconnectedViewer(player.PlayerUID);
         }
         catch (Exception exception)
         {
             WarnOnce($"player-disconnect:{player.PlayerUID}", $"Failed to record disconnect state for {player.PlayerName}: {exception.Message}");
-        }
-    }
-
-    private void OnBlockPlaced(IServerPlayer player, int oldBlockId, BlockSelection blockSelection, ItemStack withItemStack)
-    {
-        if (serverApi is null || !Config.Enabled || !Config.ProtectPlacedContainers || blockSelection?.Position is null) return;
-        try
-        {
-            BlockEntity? entity = serverApi.World.BlockAccessor.GetBlockEntity(blockSelection.Position);
-            entity?.GetBehavior<OfflineNoSpoilContainerBehavior>()?.SetOwner(player.PlayerUID);
-        }
-        catch (Exception exception)
-        {
-            WarnOnce($"place:{blockSelection.Position}", $"Failed to assign container owner at {blockSelection.Position}: {exception.Message}");
         }
     }
 
@@ -328,8 +357,8 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             }
             catch (Exception exception)
             {
-                behavior.FailClosed();
-                WarnContainerOnce(behavior, "Container reconciliation failed; its perishable contents were frozen to protect the server and items", exception);
+                behavior.DisableProtection();
+                WarnContainerOnce(behavior, "Container reconciliation failed; it will use normal perish rates", exception);
             }
 
             budget -= Math.Min(cost, budget);
@@ -362,15 +391,69 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         if (slots.Count > 0) playerJobs.Enqueue(new PlayerInventoryJob(player.PlayerUID, revision, skippedHours, slots));
     }
 
-    private void NotifyOwnerStateChanged(string playerUid)
+    private void NotifyAccessStateChanged(IPlayer player)
     {
-        if (!containersByOwner.TryGetValue(playerUid, out HashSet<OfflineNoSpoilContainerBehavior>? containers)) return;
+        int[] groupIds = (player.Groups ?? Array.Empty<PlayerGroupMembership>())
+            .Select(membership => membership.GroupUid)
+            .Where(groupId => groupId > 0)
+            .Distinct()
+            .ToArray();
         int scheduled = 0;
-        foreach (OfflineNoSpoilContainerBehavior behavior in containers)
+        foreach (string policyKey in accessPolicyTracker.GetAffectedPolicyKeys(player.PlayerUID, groupIds))
         {
-            behavior.RequestReconcile();
-            if (++scheduled >= Config.MaxOwnerContainersScheduledPerEvent) break;
+            if (!accessPolicyTracker.TryGetPolicy(policyKey, out ContainerAccessPolicy? policy)) continue;
+            bool online = HasAuthorizedPlayerOnline(policy!);
+            accessPolicyTracker.SetAuthorizedPlayerOnline(policyKey, online, CurrentHours);
+            if (!containersByAccessPolicy.TryGetValue(policyKey, out HashSet<OfflineNoSpoilContainerBehavior>? containers))
+                continue;
+            foreach (OfflineNoSpoilContainerBehavior behavior in containers.ToArray())
+            {
+                if (scheduled >= Config.MaxOwnerContainersScheduledPerEvent) break;
+                behavior.RequestReconcile();
+                scheduled++;
+            }
         }
+    }
+
+    private bool HasAuthorizedPlayerOnline(ContainerAccessPolicy policy)
+    {
+        if (serverApi is null) return false;
+        if (policy.PlayerUids.Any(tracker.IsOnline)) return true;
+        if (policy.GroupIds.Length == 0) return false;
+        foreach (IPlayer player in serverApi.World.AllOnlinePlayers)
+        {
+            if (!tracker.IsOnline(player.PlayerUID)) continue;
+            foreach (PlayerGroupMembership membership in player.Groups ?? Array.Empty<PlayerGroupMembership>())
+            {
+                if (Array.BinarySearch(policy.GroupIds, membership.GroupUid) >= 0) return true;
+            }
+        }
+        return false;
+    }
+
+    private bool TryCreateContainerPolicy(
+        Vintagestory.API.MathTools.BlockPos position,
+        LandClaim[] claims,
+        string? lastOpenerUid,
+        out ContainerAccessPolicy? policy)
+    {
+        policy = null;
+        if (claims.Length == 1 && ContainerAccessPolicy.TryCreate(claims[0], out policy)) return true;
+        if (!ShouldProtectFallbackContainer(claims)) return false;
+        return ContainerAccessPolicy.TryCreateFallback(GetFallbackScopeKey(position), lastOpenerUid, out policy);
+    }
+
+    private bool ShouldProtectFallbackContainer(LandClaim[] claims)
+    {
+        if (claims.Length == 0) return Config.ProtectUnclaimedContainers;
+        if (claims.Length > 1) return Config.ProtectOverlappingClaimContainers;
+        if (claims[0].AllowUseEveryone) return Config.ProtectPublicClaimContainers;
+        return Config.ProtectUnknownClaimContainers;
+    }
+
+    private static string GetFallbackScopeKey(Vintagestory.API.MathTools.BlockPos position)
+    {
+        return position.ToString();
     }
 
     private void RemoveDisconnectedViewer(string playerUid)

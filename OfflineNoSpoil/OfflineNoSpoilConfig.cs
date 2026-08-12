@@ -9,9 +9,11 @@ public sealed class OfflineNoSpoilConfig
     public bool Enabled { get; set; } = true;
     public bool ProtectPlayerInventory { get; set; } = true;
     public bool ProtectPlacedContainers { get; set; } = true;
-    public float PlayerInventorySpoilMultiplier { get; set; } = 0f;
+    public bool ProtectUnclaimedContainers { get; set; } = true;
+    public bool ProtectPublicClaimContainers { get; set; } = true;
+    public bool ProtectOverlappingClaimContainers { get; set; } = true;
+    public bool ProtectUnknownClaimContainers { get; set; } = true;
     public float ContainerSpoilMultiplier { get; set; } = 0f;
-    public double? MaxPlayerSkippedHours { get; set; }
     public double? MaxContainerSkippedHours { get; set; }
     public int MaxPlayerSlotsPerTick { get; set; } = 64;
     public int MaxPlayerSlotsPerSession { get; set; } = 512;
@@ -44,9 +46,7 @@ public sealed class OfflineNoSpoilConfig
 
     internal void Validate()
     {
-        PlayerInventorySpoilMultiplier = ClampMultiplier(PlayerInventorySpoilMultiplier);
         ContainerSpoilMultiplier = ClampMultiplier(ContainerSpoilMultiplier);
-        MaxPlayerSkippedHours = ValidateOptionalHours(MaxPlayerSkippedHours);
         MaxContainerSkippedHours = ValidateOptionalHours(MaxContainerSkippedHours);
         MaxPlayerSlotsPerTick = Math.Clamp(MaxPlayerSlotsPerTick, 1, 4096);
         MaxPlayerSlotsPerSession = Math.Clamp(MaxPlayerSlotsPerSession, MaxPlayerSlotsPerTick, 16384);
