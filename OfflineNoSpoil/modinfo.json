@@ -7,7 +7,7 @@
     "VSCN-Studio"
   ],
   "description": "Preserves perishable food in offline player inventories and configured storage containers with bounded, persistent access policies.",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "side": "Server",
   "requiredOnClient": false,
   "requiredOnServer": true,
