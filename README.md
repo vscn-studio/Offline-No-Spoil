@@ -20,14 +20,16 @@
 - 领地外、公共领地、重叠领地和权限无法确认的容器可分别配置是否保护；默认均保护。
 - 兜底容器按最后打开者保护：A 离线后开始防腐，B 再打开后切换为 B，直到 B 离线才重新防腐。
 - 只调整 `EnumTransitionType.Perish`，不影响风干、腌制、成熟、融化、硬化或机器转换。
-- 玩家随身库存固定完全保护；容器可配置腐败倍率和最大补偿时长。
+- 玩家随身库存和容器均可独立配置离线腐败倍率与补偿上限。
 - 支持用方块代码通配符添加其他模组的储物容器。
 
 ## 工作规则
 
 ### 玩家库存
 
-模组在玩家离线时记录游戏内日历时间。玩家下次完全进入游戏后，快捷栏和背包中的非空槽位会加入分批处理队列，并完全跳过离线期间产生的腐败进度。
+模组在玩家离线时记录游戏内日历时间。玩家下次完全进入游戏后，快捷栏和背包中的非空槽位会加入分批处理队列，并按 `PlayerInventorySpoilMultiplier` 跳过离线期间的腐败进度。`0` 表示完全跳过，`0.5` 表示只计算一半，`1` 表示按正常腐败处理。
+
+`MaxSpoilageHours` 会在倍率计算后限制单次登录最多跳过的游戏小时数。例如离线 1000 小时、玩家倍率为 `0.5`、上限为 `336` 时，最终跳过 336 小时，其余时间正常腐败；设为 `null` 表示不限制。
 
 队列始终使用玩家进入时捕获的物品引用，因此随后新获得或替换的物品不会误继承旧离线时长。服务器在玩家库存任务尚未完成时重启，无法安全验证该内存快照，该未完成时段会按正常腐烂回退；重启后的新离线会话仍会正常记录和保护。
 
@@ -47,7 +49,7 @@
 - `0.5`：受保护时段只计算 50% 的腐败进度。
 - `1`：不跳过腐败，相当于关闭该部分保护。
 
-倍率只作用于离线保护时段，不覆盖物品、地窖或其他模组原有的环境倍率。
+`PlayerInventorySpoilMultiplier` 只作用于玩家库存的离线补偿，`ContainerSpoilMultiplier` 只作用于满足保护条件的容器。两者都不覆盖物品、地窖或其他模组原有的环境倍率。
 
 ## 安装
 
@@ -69,13 +71,15 @@
 | 字段 | 默认值 | 说明 |
 | --- | ---: | --- |
 | `Enabled` | `true` | 总开关。 |
-| `ProtectPlayerInventory` | `true` | 保护离线玩家库存。 |
+| `ProtectPlayerInventory` | `true` | 是否处理离线玩家库存；倍率由 `PlayerInventorySpoilMultiplier` 控制。 |
 | `ProtectPlacedContainers` | `true` | 保护私人领地内的匹配容器。 |
 | `ProtectUnclaimedContainers` | `true` | 保护领地外容器；启用后按最后打开者保护。 |
 | `ProtectPublicClaimContainers` | `true` | 保护公共领地容器；启用后按最后打开者保护。 |
 | `ProtectOverlappingClaimContainers` | `true` | 保护重叠领地容器；启用后按最后打开者保护。 |
 | `ProtectUnknownClaimContainers` | `true` | 保护权限无法确认的容器；启用后按最后打开者保护。 |
+| `PlayerInventorySpoilMultiplier` | `0` | 玩家离线时的库存腐败倍率；`0` 完全跳过、`0.5` 只跳过一半、`1` 正常腐败。 |
 | `ContainerSpoilMultiplier` | `0` | 全部授权使用者离线且无人打开时的容器腐败倍率。 |
+| `MaxSpoilageHours` | `null` | 单次玩家离线登录最多跳过的腐败游戏小时数；`null` 不限制。例如 `336` 约为两周。仅影响玩家快捷栏和背包，不影响容器。 |
 | `MaxContainerSkippedHours` | `null` | 单次容器最多跳过的游戏小时数；`null` 不限制。 |
 | `MaxPlayerSlotsPerTick` | `64` | 每个 50 ms 调度周期最多处理的玩家槽位数。 |
 | `MaxPlayerWorkPerTick` | `1024` | 每个调度周期的玩家嵌套物品工作量预算。 |

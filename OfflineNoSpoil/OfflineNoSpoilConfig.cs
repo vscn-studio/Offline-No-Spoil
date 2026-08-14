@@ -13,7 +13,10 @@ public sealed class OfflineNoSpoilConfig
     public bool ProtectPublicClaimContainers { get; set; } = true;
     public bool ProtectOverlappingClaimContainers { get; set; } = true;
     public bool ProtectUnknownClaimContainers { get; set; } = true;
+    public float PlayerInventorySpoilMultiplier { get; set; } = 0f;
     public float ContainerSpoilMultiplier { get; set; } = 0f;
+    /// <summary>Maximum offline player-inventory spoilage time skipped per login session, in game hours.</summary>
+    public double? MaxSpoilageHours { get; set; }
     public double? MaxContainerSkippedHours { get; set; }
     public int MaxPlayerSlotsPerTick { get; set; } = 64;
     public int MaxPlayerWorkPerTick { get; set; } = 1024;
@@ -61,7 +64,9 @@ public sealed class OfflineNoSpoilConfig
 
     internal void Validate()
     {
+        PlayerInventorySpoilMultiplier = ClampMultiplier(PlayerInventorySpoilMultiplier);
         ContainerSpoilMultiplier = ClampMultiplier(ContainerSpoilMultiplier);
+        MaxSpoilageHours = ValidateOptionalHours(MaxSpoilageHours);
         MaxContainerSkippedHours = ValidateOptionalHours(MaxContainerSkippedHours);
         MaxPlayerSlotsPerTick = Math.Clamp(MaxPlayerSlotsPerTick, 1, 4096);
         MaxPlayerWorkPerTick = Math.Clamp(MaxPlayerWorkPerTick, 2, 65536);

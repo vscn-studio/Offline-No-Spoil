@@ -20,6 +20,7 @@ var tests = new (string Name, Action Run)[]
     ("access policy persistence", TestAccessPolicyPersistence),
     ("fallback access policy persistence", TestFallbackAccessPolicyPersistence),
     ("perish factor", TestPerishFactor),
+    ("player spoilage cap", TestPlayerSpoilageCap),
     ("configuration limits", TestConfigurationLimits)
 };
 
@@ -456,6 +457,15 @@ static void TestPerishFactor()
     AssertNear(1, PerishReconciler.ComputePerishFactor(120, 120, 10));
 }
 
+static void TestPlayerSpoilageCap()
+{
+    AssertNear(336, OfflineNoSpoilModSystem.CalculateSkippedHours(1000, 0, 336));
+    AssertNear(100, OfflineNoSpoilModSystem.CalculateSkippedHours(100, 0, 336));
+    AssertNear(336, OfflineNoSpoilModSystem.CalculateSkippedHours(1000, 0.5f, 336));
+    AssertNear(500, OfflineNoSpoilModSystem.CalculateSkippedHours(1000, 0.5f, 600));
+    AssertNear(0, OfflineNoSpoilModSystem.CalculateSkippedHours(1000, 1, 336));
+}
+
 static void TestConfigurationLimits()
 {
     var defaults = new OfflineNoSpoilConfig();
@@ -466,7 +476,9 @@ static void TestConfigurationLimits()
 
     var config = new OfflineNoSpoilConfig
     {
+        PlayerInventorySpoilMultiplier = float.NaN,
         ContainerSpoilMultiplier = float.NaN,
+        MaxSpoilageHours = -1,
         MaxContainerSlotsPerTick = 8,
         MaxSlotsPerContainer = 1000,
         MaxNestedDepth = 100,
@@ -480,7 +492,9 @@ static void TestConfigurationLimits()
         MaxStateBytes = int.MaxValue
     };
     config.Validate();
+    AssertNear(0, config.PlayerInventorySpoilMultiplier);
     AssertNear(0, config.ContainerSpoilMultiplier);
+    Assert(config.MaxSpoilageHours is null);
     Assert(config.MaxSlotsPerContainer == 1000);
     Assert(config.MaxNestedDepth == 16);
     Assert(config.MaxOwnerContainersScheduledPerEvent == 8192);

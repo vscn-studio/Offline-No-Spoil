@@ -455,7 +455,10 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
                 return;
             }
 
-            double skippedHours = CalculateSkippedHours(result.OfflineSessionHours, 0, null);
+            double skippedHours = CalculateSkippedHours(
+                result.OfflineSessionHours,
+                Config.PlayerInventorySpoilMultiplier,
+                Config.MaxSpoilageHours);
             if (skippedHours <= 0.000001)
             {
                 tracker.CompleteOnlineSession(player.PlayerUID, result.Revision);
@@ -1053,7 +1056,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         if (values.Count == 0) index.Remove(key);
     }
 
-    private static double CalculateSkippedHours(double offlineHours, float spoilMultiplier, double? maximum)
+    internal static double CalculateSkippedHours(double offlineHours, float spoilMultiplier, double? maximum)
     {
         if (!double.IsFinite(offlineHours) || offlineHours <= 0) return 0;
         double skipped = offlineHours * (1d - Math.Clamp(spoilMultiplier, 0f, 1f));

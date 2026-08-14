@@ -2,6 +2,14 @@
 
 项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的格式，版本号遵循语义化版本。
 
+## 未发布
+
+### 新增
+
+- 增加 `MaxSpoilageHours`，可限制单次玩家登录最多跳过的离线腐败时间；`null` 表示不限制。
+- 恢复 `PlayerInventorySpoilMultiplier`，用于独立调节玩家库存离线时的腐败倍率；默认 `0` 保持完全保护。
+- `ContainerSpoilMultiplier` 继续独立控制受保护容器的腐败倍率，不会因玩家库存上限而改变。
+
 ## [1.3.0] - 2026-08-12
 
 ### 新增
