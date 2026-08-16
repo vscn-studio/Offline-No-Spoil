@@ -1,17 +1,17 @@
 <h1>Offline No Spoil</h1>
     <p>Vintage Story server-side offline spoilage protection guide</p>
-    <p>Version 1.4.0 | Mod ID: <code>offlinenospoil</code> | Server-side only | Vintage Story 1.22.0+</p>
+    <p>Version 1.4.1 | Mod ID: <code>offlinenospoil</code> | Server logic + client compatibility registration | Vintage Story 1.22.0+</p>
 <div style="border-left: 4px solid #2f6f9f; padding: 8px 12px; margin: 12px 0; background-color: #f5f9fc;"><strong>In short:</strong> offline player hotbars and backpacks use <code>PlayerInventorySpoilMultiplier</code>; its default of <code>0</code> fully protects them. Matching containers are protected according to land-claim permissions or the last opener, and <code>ContainerSpoilMultiplier</code> also defaults to <code>0</code>.</div>
 
     <h2 id="start">1. Installation and first startup</h2>
     <ol>
       <li>Stop the server and back up the world save and existing mod folder.</li>
-      <li>Put <code>offlinenospoil-1.4.0.zip</code> in the server's <code>VintagestoryData/Mods</code> folder. Do not unzip it, and do not keep both the ZIP and an unpacked duplicate.</li>
+      <li>Put <code>offlinenospoil-1.4.1.zip</code> in both the server's and client's <code>VintagestoryData/Mods</code> folders. Do not unzip it, and do not keep both the ZIP and an unpacked duplicate.</li>
       <li>Start the server and confirm that the log contains <code>[OfflineNoSpoil] Loaded.</code>.</li>
       <li>First startup creates <code>VintagestoryData/ModConfig/offlinenospoil.json</code>.</li>
       <li>Edit the configuration as needed, then <strong>restart the server</strong> for the change to take effect.</li>
     </ol>
-    <div style="border-left: 4px solid #2f6f9f; padding: 8px 12px; margin: 12px 0; background-color: #f5f9fc;"><strong>No client installation:</strong> this is a server-side-only mod. It adds no client resource pack, interface, or key binding.</div>
+    <div style="border-left: 4px solid #2f6f9f; padding: 8px 12px; margin: 12px 0; background-color: #f5f9fc;"><strong>Client installation required:</strong> protection logic runs only on the server, but the client must load the compatibility behavior so it can resolve synchronized container definitions. No client resource pack, interface, or key binding is added.</div>
     <p>To update, stop the server and replace the previous ZIP with the new one. Do not overwrite mod files while the server is running.</p>
 
     <h2 id="rules">2. How protection is decided</h2>
@@ -261,5 +261,5 @@
 
     <h2>8. What to include in a support report</h2>
     <p>Include the mod version, game version, relevant full configuration, container block code, whether it is in a claim, claim permissions, whether the last opener is online, whether somebody has it open, and the complete adjacent error block from <code>server-main.txt</code>. A single exception line is usually not enough to diagnose a server issue.</p>
-    <div style="border-left: 4px solid #2f6f9f; padding: 8px 12px; margin: 12px 0; background-color: #f5f9fc;">This guide describes Offline No Spoil 1.4.0. Restart after configuration changes, and complete the Section 6 checks before enabling it on a production world.</div>
+    <div style="border-left: 4px solid #2f6f9f; padding: 8px 12px; margin: 12px 0; background-color: #f5f9fc;">This guide describes Offline No Spoil 1.4.1. Restart after configuration changes, and complete the Section 6 checks before enabling it on a production world.</div>
 <p><strong>Support the project:</strong> if this project has been useful, you can support the Vintage Story Chinese Forum (Unofficial) and related maintenance work: <a href="https://afdian.com/a/vscn-studio" target="_blank" rel="noopener">https://afdian.com/a/vscn-studio</a></p>

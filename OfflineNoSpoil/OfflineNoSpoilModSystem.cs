@@ -46,7 +46,10 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
 
     internal OfflineNoSpoilConfig Config { get; private set; } = new();
 
-    public override bool ShouldLoad(EnumAppSide forSide) => forSide == EnumAppSide.Server;
+    // The behavior name is included in synchronized block definitions. Load
+    // the registration on both sides so clients can resolve it without
+    // running any of the server-only protection logic.
+    public override bool ShouldLoad(EnumAppSide forSide) => true;
 
     public override void Start(ICoreAPI api)
     {
@@ -57,6 +60,8 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     public override void AssetsFinalize(ICoreAPI api)
     {
         base.AssetsFinalize(api);
+        if (api.Side != EnumAppSide.Server) return;
+
         foreach (Block block in api.World.Blocks)
         {
             if (block?.EntityClass is null) continue;

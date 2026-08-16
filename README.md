@@ -1,14 +1,14 @@
 # Offline No Spoil
 
-`Offline No Spoil` 是由 `VSCN-Studio` 开发的 Vintage Story 纯服务端模组。它完全保护离线玩家快捷栏和背包中的易腐物品，并按领地权限或最后打开者保护配置的储物容器。
+`Offline No Spoil` 是由 `VSCN-Studio` 开发的 Vintage Story 模组。保护逻辑只在服务端执行；客户端加载一个不执行逻辑的兼容行为，用于解析服务器同步的容器定义，避免进入服务器时产生大量“找不到行为”警告。
 
 ## 基本信息
 
 - 模组 ID：`offlinenospoil`
-- 当前版本：`1.4.0`
+- 当前版本：`1.4.1`
 - 游戏版本：Vintage Story `1.22.0` 及以上
-- 运行端：仅服务端
-- 客户端是否必须安装：否
+- 运行端：服务端逻辑 + 客户端兼容注册
+- 客户端是否必须安装：是（与服务端相同版本）
 
 ## 功能
 
@@ -54,12 +54,13 @@
 ## 安装
 
 1. 停止服务器并备份世界。
-2. 将 `artifacts/offlinenospoil-1.4.0.zip` 放入服务器的 `VintagestoryData/Mods` 目录，不需要解压。
-3. 启动服务器，确认日志出现 `[OfflineNoSpoil] Loaded.`。
-4. 首次启动会生成 `VintagestoryData/ModConfig/offlinenospoil.json`。
-5. 修改配置后重启服务器使其生效。
+2. 将 `artifacts/offlinenospoil-1.4.1.zip` 放入服务器的 `VintagestoryData/Mods` 目录，不需要解压。
+3. 将同一个压缩包也放入客户端的 `VintagestoryData/Mods` 目录；客户端必须与服务端使用相同版本。
+4. 启动服务器，确认日志出现 `[OfflineNoSpoil] Loaded.`。
+5. 首次启动会生成 `VintagestoryData/ModConfig/offlinenospoil.json`。
+6. 修改配置后重启服务器使其生效。
 
-客户端不需要安装此模组。压缩包根目录应直接包含 `modinfo.json` 和模组 DLL，不要同时安装 ZIP 与其解压副本。
+客户端只注册 `OfflineNoSpoil` 行为名称，不执行保护逻辑、读取服务端配置或创建 tick 任务。压缩包根目录应直接包含 `modinfo.json` 和模组 DLL，不要同时安装 ZIP 与其解压副本。
 
 ## 详细教程
 
@@ -150,7 +151,7 @@ dotnet run --project OfflineNoSpoil.Tests/OfflineNoSpoil.Tests.csproj -c Release
 ./package.ps1
 ```
 
-生成的发布包位于 `artifacts/offlinenospoil-1.4.0.zip`。
+生成的发布包位于 `artifacts/offlinenospoil-1.4.1.zip`。
 
 ## 许可证
 
