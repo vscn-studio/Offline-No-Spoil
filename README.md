@@ -5,7 +5,7 @@
 ## 基本信息
 
 - 模组 ID：`offlinenospoil`
-- 当前版本：`1.4.1`
+- 当前版本：`1.5.0`
 - 游戏版本：Vintage Story `1.22.0` 及以上
 - 运行端：服务端逻辑 + 客户端兼容注册
 - 客户端是否必须安装：是（与服务端相同版本）
@@ -18,7 +18,7 @@
 - 领地主、领地组以及被授予 `Use` 权限的玩家或组中，只要有人在线，容器便正常腐败。
 - 所有授权使用者都离线且无人打开容器时，降低或完全暂停其中食物的腐败。
 - 领地外、公共领地、重叠领地和权限无法确认的容器可分别配置是否保护；默认均保护。
-- 兜底容器按最后打开者保护：A 离线后开始防腐，B 再打开后切换为 B，直到 B 离线才重新防腐。
+- 兜底容器可按最后打开者保护，也可设为无人打开即保护。
 - 只调整 `EnumTransitionType.Perish`，不影响风干、腌制、成熟、融化、硬化或机器转换。
 - 玩家随身库存和容器均可独立配置离线腐败倍率与补偿上限。
 - 支持用方块代码通配符添加其他模组的储物容器。
@@ -29,7 +29,7 @@
 
 模组在玩家离线时记录游戏内日历时间。玩家下次完全进入游戏后，快捷栏和背包中的非空槽位会加入分批处理队列，并按 `PlayerInventorySpoilMultiplier` 跳过离线期间的腐败进度。`0` 表示完全跳过，`0.5` 表示只计算一半，`1` 表示按正常腐败处理。
 
-`MaxSpoilageHours` 会在倍率计算后限制单次登录最多跳过的游戏小时数。例如离线 1000 小时、玩家倍率为 `0.5`、上限为 `336` 时，最终跳过 336 小时，其余时间正常腐败；设为 `null` 表示不限制。
+`MaxPlayerPerishHours` 限制玩家一次离线实际承受的腐败游戏小时数。例如离线 1000 小时、倍率为 `0.2`、上限为 `168` 时，最终只承受 168 小时腐败；设为 `null` 表示不限制。旧字段 `MaxSpoilageHours` 仍可用，但限制的是跳过时长，建议迁移。
 
 队列始终使用玩家进入时捕获的物品引用，因此随后新获得或替换的物品不会误继承旧离线时长。服务器在玩家库存任务尚未完成时重启，无法安全验证该内存快照，该未完成时段会按正常腐烂回退；重启后的新离线会话仍会正常记录和保护。
 
@@ -39,7 +39,7 @@
 
 符合 `ContainerBlockCodePatterns` 的容器在明确的私人领地内按领地权限保护：领地主、领地所属玩家组、被明确授予 `Use` 的玩家及玩家组都属于授权使用者。任一授权使用者在线时正常腐败；全部离线且无人打开容器时按 `ContainerSpoilMultiplier` 运行。
 
-领地外、公共领地、重叠领地和权限无法确认的容器分别由 `ProtectUnclaimedContainers`、`ProtectPublicClaimContainers`、`ProtectOverlappingClaimContainers`、`ProtectUnknownClaimContainers` 控制，默认值均为 `true`。启用时，这些兜底容器不使用领地所有者权限，而使用最后打开者作为保护主体：最后打开者在线或容器有人打开时正常腐败；最后打开者离线且无人打开时按 `ContainerSpoilMultiplier` 运行。新玩家打开后会立即替换保护主体，状态会随容器和世界存档持久化。
+领地外、公共领地、重叠领地和权限无法确认的容器分别由四个 `Protect...Containers` 开关控制。`FallbackContainerProtectionMode: "LastOpener"` 保留最后打开者规则；设为 `"WhenUnattended"` 时不需要最后打开者，只要无人打开便按 `ContainerSpoilMultiplier` 运行。
 
 兜底开关关闭、容器尚未有最后打开者、领地或权限读取失败时，容器正常腐败；无法可靠确认的历史时段不会补偿。
 
@@ -54,7 +54,7 @@
 ## 安装
 
 1. 停止服务器并备份世界。
-2. 将 `artifacts/offlinenospoil-1.4.1.zip` 放入服务器的 `VintagestoryData/Mods` 目录，不需要解压。
+2. 将 `artifacts/offlinenospoil-1.5.0.zip` 放入服务器的 `VintagestoryData/Mods` 目录，不需要解压。
 3. 将同一个压缩包也放入客户端的 `VintagestoryData/Mods` 目录；客户端必须与服务端使用相同版本。
 4. 启动服务器，确认日志出现 `[OfflineNoSpoil] Loaded.`。
 5. 首次启动会生成 `VintagestoryData/ModConfig/offlinenospoil.json`。
@@ -74,14 +74,17 @@
 | `Enabled` | `true` | 总开关。 |
 | `ProtectPlayerInventory` | `true` | 是否处理离线玩家库存；倍率由 `PlayerInventorySpoilMultiplier` 控制。 |
 | `ProtectPlacedContainers` | `true` | 保护私人领地内的匹配容器。 |
-| `ProtectUnclaimedContainers` | `true` | 保护领地外容器；启用后按最后打开者保护。 |
-| `ProtectPublicClaimContainers` | `true` | 保护公共领地容器；启用后按最后打开者保护。 |
-| `ProtectOverlappingClaimContainers` | `true` | 保护重叠领地容器；启用后按最后打开者保护。 |
-| `ProtectUnknownClaimContainers` | `true` | 保护权限无法确认的容器；启用后按最后打开者保护。 |
+| `ProtectUnclaimedContainers` | `true` | 保护领地外容器；具体规则由 fallback 模式决定。 |
+| `ProtectPublicClaimContainers` | `true` | 保护公共领地容器；具体规则由 fallback 模式决定。 |
+| `ProtectOverlappingClaimContainers` | `true` | 保护重叠领地容器；具体规则由 fallback 模式决定。 |
+| `ProtectUnknownClaimContainers` | `true` | 保护权限无法确认的容器；具体规则由 fallback 模式决定。 |
 | `PlayerInventorySpoilMultiplier` | `0` | 玩家离线时的库存腐败倍率；`0` 完全跳过、`0.5` 只跳过一半、`1` 正常腐败。 |
 | `ContainerSpoilMultiplier` | `0` | 全部授权使用者离线且无人打开时的容器腐败倍率。 |
-| `MaxSpoilageHours` | `null` | 单次玩家离线登录最多跳过的腐败游戏小时数；`null` 不限制。例如 `336` 约为两周。仅影响玩家快捷栏和背包，不影响容器。 |
-| `MaxContainerSkippedHours` | `null` | 单次容器最多跳过的游戏小时数；`null` 不限制。 |
+| `MaxPlayerPerishHours` | `null` | 单次玩家离线实际最多承受的腐败游戏小时数；`null` 不限制。 |
+| `MaxContainerPerishHours` | `null` | 单次容器实际最多承受的腐败游戏小时数；`null` 不限制。 |
+| `MaxSpoilageHours` | `null` | 旧字段：单次玩家登录最多跳过的腐败小时数。 |
+| `MaxContainerSkippedHours` | `null` | 旧字段：单次容器最多跳过的腐败小时数。 |
+| `FallbackContainerProtectionMode` | `LastOpener` | `LastOpener` 要求最后打开者离线；`WhenUnattended` 只要无人打开就保护。 |
 | `MaxPlayerSlotsPerTick` | `64` | 每个 50 ms 调度周期最多处理的玩家槽位数。 |
 | `MaxPlayerWorkPerTick` | `1024` | 每个调度周期的玩家嵌套物品工作量预算。 |
 | `MaxPlayerSlotsPerSession` | `512` | 单个玩家每个调度周期最多处理的槽位数；超过后会由同一会话游标在后续周期继续，不会截断保护。 |
@@ -151,7 +154,7 @@ dotnet run --project OfflineNoSpoil.Tests/OfflineNoSpoil.Tests.csproj -c Release
 ./package.ps1
 ```
 
-生成的发布包位于 `artifacts/offlinenospoil-1.4.1.zip`。
+生成的发布包位于 `artifacts/offlinenospoil-1.5.0.zip`。
 
 ## 许可证
 

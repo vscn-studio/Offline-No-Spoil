@@ -2,6 +2,17 @@
 
 项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的格式，版本号遵循语义化版本。
 
+## [1.5.0] - 2026-09-01
+
+### 新增
+
+- 增加 `MaxPlayerPerishHours` 与 `MaxContainerPerishHours`，限制实际承受的腐败时间。
+- 增加 `FallbackContainerProtectionMode`；`WhenUnattended` 模式不依赖最后打开者。
+
+### 更改
+
+- `MaxSpoilageHours` 与 `MaxContainerSkippedHours` 保留为旧配置兼容字段；新配置建议使用两个 `Max*PerishHours` 字段。
+
 ## [1.4.1] - 2026-08-16
 
 ### 修复

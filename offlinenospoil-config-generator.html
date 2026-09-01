@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Offline No Spoil 1.5.0 Configuration Generator</title>
+  <style>
+    * { box-sizing:border-box; }
+    body { margin:0; padding:16px; color:#222; background:#fff; font:14px/1.45 Arial,sans-serif; }
+    .top { max-width:1200px; margin:0 auto 12px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
+    h1 { margin:0; font-size:20px; font-weight:600; }
+    .language, .toolbar { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+    button { padding:6px 10px; border:1px solid #aaa; border-radius:3px; background:#fff; cursor:pointer; font:inherit; }
+    button.primary, button.active { color:#fff; background:#176b87; border-color:#176b87; }
+    .toolbar { max-width:1200px; margin:0 auto 12px; }
+    .hint { color:#666; }
+    .layout { max-width:1200px; margin:0 auto; display:grid; grid-template-columns:minmax(0,1.5fr) minmax(300px,.8fr); gap:16px; align-items:start; }
+    .box { border:1px solid #bbb; }
+    #fields { padding:0 10px; }
+    .field { display:grid; grid-template-columns:190px 1fr 230px; gap:12px; padding:10px 4px; border-bottom:1px solid #ddd; }
+    .field:last-child { border-bottom:0; }
+    .field-name { font-weight:600; overflow-wrap:anywhere; }
+    .field-meta, .control-note, .status { color:#666; font-size:12px; }
+    .description { color:#444; }
+    .result { margin-top:5px; color:#176b87; font-size:12px; }
+    .result.warn { color:#965400; }
+    .result.good { color:#276d4b; }
+    input[type=text], input[type=number], select { width:100%; min-height:32px; padding:5px 6px; border:1px solid #aaa; border-radius:3px; font:inherit; }
+    input:focus, select:focus, button:focus-visible { outline:2px solid #8bc6d6; outline-offset:1px; }
+    .nullable { display:flex; gap:6px; align-items:center; margin-bottom:4px; color:#666; font-size:12px; }
+    .nullable input { width:auto; min-height:auto; }
+    .nullable + input:disabled { background:#eee; }
+    .output { padding:10px; position:sticky; top:10px; }
+    pre { margin:0; max-height:430px; overflow:auto; padding:8px; background:#f3f3f3; border:1px solid #ccc; font:12px/1.4 Consolas,monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+    .audit { margin-top:12px; padding-top:8px; border-top:1px solid #ccc; }
+    .audit-item { padding:5px 0; border-bottom:1px solid #eee; }
+    .audit-item.warn { color:#965400; }
+    .audit-item.good { color:#276d4b; }
+    @media (max-width:900px) { .layout { grid-template-columns:1fr; } .output { position:static; } }
+    @media (max-width:650px) { body { padding:10px; } .top { align-items:flex-start; flex-direction:column; } .field { grid-template-columns:1fr; gap:5px; } }
+  </style>
+</head>
+<body>
+  <div class="top"><h1>Offline No Spoil 1.5.0</h1><div class="language"><button id="zhBtn" class="active" type="button">中文</button><button id="enBtn" type="button">English</button></div></div>
+  <main>
+    <div class="toolbar">
+      <button id="resetBtn" type="button" data-i18n="reset">恢复 1.5.0 默认值</button>
+      <button id="copyBtn" class="primary" type="button" data-i18n="copy">复制 JSON</button>
+      <button id="downloadBtn" type="button" data-i18n="download">下载配置文件</button>
+      <span class="hint" data-i18n="hint">配置改动后重启服务器生效。字段会按模组的安全范围解释。</span>
+    </div>
+    <div class="layout">
+      <section class="box"><div id="fields"></div></section>
+      <aside class="box">
+        <div class="output">
+          <pre id="jsonOutput" aria-live="polite"></pre>
+          <div class="audit"><div id="auditOutput"></div></div>
+          <div id="status" class="status" aria-live="polite"></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+  <script>
+    const fields = [
+      {k:'Enabled',t:'bool',d:true,zh:'总开关',en:'Master switch',z:'关闭后模组不处理玩家库存和容器。',e:'Disables all player-inventory and container handling when false.',r:'是否启用整个离线腐烂保护。'},
+      {k:'ProtectPlayerInventory',t:'bool',d:true,zh:'保护玩家库存',en:'Protect player inventory',z:'是否处理 hotbar 和 backpack。',e:'Processes the hotbar and backpack offline session.',r:'决定玩家身上食物是否进入离线补偿。'},
+      {k:'ProtectPlacedContainers',t:'bool',d:true,zh:'保护已放置容器',en:'Protect placed containers',z:'是否启用匹配储物容器的保护行为。',e:'Enables protection for matching placed storage containers.',r:'关闭后所有容器都按游戏正常腐烂。'},
+      {k:'ProtectUnclaimedContainers',t:'bool',d:true,zh:'保护未认领容器',en:'Protect unclaimed containers',z:'是否保护领地外的匹配容器。',e:'Enables fallback protection outside land claims.',r:'控制无领地容器是否参与保护。'},
+      {k:'ProtectPublicClaimContainers',t:'bool',d:true,zh:'保护公共领地容器',en:'Protect public-claim containers',z:'是否保护 AllowUseEveryone 公共领地内的容器。',e:'Enables fallback protection in public claims.',r:'控制公共设施容器是否参与保护。'},
+      {k:'ProtectOverlappingClaimContainers',t:'bool',d:true,zh:'保护重叠领地容器',en:'Protect overlapping-claim containers',z:'是否保护多个领地重叠位置的容器。',e:'Enables fallback protection where claims overlap.',r:'控制权限无法唯一归属的容器。'},
+      {k:'ProtectUnknownClaimContainers',t:'bool',d:true,zh:'保护未知权限容器',en:'Protect unknown-permission containers',z:'是否保护单一领地但所有者或权限无法确认的容器。',e:'Enables fallback protection for structurally unknown claims.',r:'控制权限读取不完整时的容器。'},
+      {k:'PlayerInventorySpoilMultiplier',t:'float',d:0,step:.01,min:0,max:1,zh:'玩家库存腐烂倍率',en:'Player inventory spoil multiplier',z:'受保护离线时计算的腐烂比例：0 完全跳过，0.2 为 80% 减速，1 为正常。',e:'Perish fraction during protected offline time: 0 pauses, 0.2 reduces by 80%, 1 is normal.',r:'值越低，玩家回归时保留的食物越多。'},
+      {k:'ContainerSpoilMultiplier',t:'float',d:0,step:.01,min:0,max:1,zh:'容器腐烂倍率',en:'Container spoil multiplier',z:'满足保护条件且无人打开时计算的腐烂比例。',e:'Perish fraction for eligible protected containers while unattended.',r:'控制储物箱离线期间的腐烂速度。'},
+      {k:'MaxPlayerPerishHours',t:'nullable',d:null,step:.1,min:0,zh:'玩家实际腐烂上限',en:'Max player perish hours',z:'一次离线会话实际承受的腐烂小时数上限；null 不限制。',e:'Caps actual player-inventory perish hours per offline session; null means unlimited.',r:'可将长期离线的实际损失限制在指定游戏小时内。'},
+      {k:'MaxContainerPerishHours',t:'nullable',d:null,step:.1,min:0,zh:'容器实际腐烂上限',en:'Max container perish hours',z:'一次容器补偿实际承受的腐烂小时数上限；null 不限制。',e:'Caps actual protected-container perish hours per reconciliation; null means unlimited.',r:'可限制无人看管容器每次补偿的最大损失。'},
+      {k:'MaxSpoilageHours',t:'nullable',d:null,step:.1,min:0,legacy:true,zh:'旧：玩家最多跳过时长',en:'Legacy: max player skipped hours',z:'旧字段，限制跳过的腐烂小时数。新配置请使用 MaxPlayerPerishHours。',e:'Legacy field that caps skipped hours. Prefer MaxPlayerPerishHours for new configurations.',r:'只在兼容旧配置时使用，避免与实际腐烂上限混淆。'},
+      {k:'MaxContainerSkippedHours',t:'nullable',d:null,step:.1,min:0,legacy:true,zh:'旧：容器最多跳过时长',en:'Legacy: max container skipped hours',z:'旧字段，限制容器跳过的腐烂小时数。新配置请使用 MaxContainerPerishHours。',e:'Legacy field that caps skipped hours. Prefer MaxContainerPerishHours for new configurations.',r:'只在兼容旧配置时使用。'},
+      {k:'FallbackContainerProtectionMode',t:'select',d:'LastOpener',opts:['LastOpener','WhenUnattended'],zh:'兜底容器保护模式',en:'Fallback container protection mode',z:'LastOpener 要求最后打开者离线；WhenUnattended 只要无人打开就保护。',e:'LastOpener requires the recorded opener to be offline; WhenUnattended protects whenever nobody is viewing.',r:'公共或未认领容器最关键的保护条件。'},
+      {k:'MaxPlayerSlotsPerTick',t:'int',d:64,min:1,max:4096,zh:'每 tick 玩家槽位预算',en:'Player slots per tick',z:'每个调度周期处理的玩家槽位上限。',e:'Maximum player slots processed in one scheduler tick.',r:'越高补偿越快，但单 tick 工作量更大。'},
+      {k:'MaxPlayerWorkPerTick',t:'int',d:1024,min:2,max:65536,zh:'每 tick 玩家工作预算',en:'Player work per tick',z:'玩家嵌套物品每个调度周期的工作量上限。',e:'Nested-item work budget for players per scheduler tick.',r:'限制复杂物品对服务器 tick 的影响。'},
+      {k:'MaxPlayerSlotsPerSession',t:'int',d:512,min:1,max:16384,zh:'单会话玩家槽位预算',en:'Player slots per session',z:'单个玩家任务每次访问最多处理的槽位数，后续会继续。',e:'Per-player session fairness budget; remaining slots continue later.',r:'防止单个玩家上线瞬间占满队列。'},
+      {k:'MaxContainerSlotsPerTick',t:'int',d:256,min:1,max:4096,zh:'每 tick 容器槽位预算',en:'Container slots per tick',z:'每个调度周期处理的容器槽位成本上限。',e:'Maximum container slot cost processed per scheduler tick.',r:'越高容器补偿越快，但 tick 压力越高。'},
+      {k:'MaxContainerWorkPerTick',t:'int',d:4096,min:2,max:65536,zh:'每 tick 容器工作预算',en:'Container work per tick',z:'容器嵌套物品每个调度周期的工作量上限。',e:'Nested-item work budget for containers per scheduler tick.',r:'限制复杂容器对服务器 tick 的影响。'},
+      {k:'MaxSlotsPerContainer',t:'int',d:256,min:1,max:65536,zh:'单容器槽位上限',en:'Max slots per container',z:'超过此数量的容器会关闭保护并按正常速率腐烂。',e:'Containers above this slot count fall back to normal spoilage.',r:'控制单个大型容器的最大处理规模。'},
+      {k:'MaxNestedDepth',t:'int',d:8,min:1,max:16,zh:'嵌套深度上限',en:'Max nested depth',z:'contents 属性递归处理的最大深度。',e:'Maximum recursion depth for nested contents.',r:'防止异常嵌套结构造成过深递归。'},
+      {k:'MaxNestedStacksPerSlot',t:'int',d:256,min:1,max:2048,zh:'每槽嵌套物品上限',en:'Max nested stacks per slot',z:'一个根槽位最多检查的嵌套物品数量。',e:'Maximum nested stacks examined for one root slot.',r:'限制单槽位复杂物品的工作量。'},
+      {k:'MaxPendingContainerJobs',t:'int',d:20000,min:100,max:100000,zh:'容器待处理队列上限',en:'Max pending container jobs',z:'主容器补偿队列最大长度。',e:'Maximum primary container reconciliation queue length.',r:'队列满时会延后重试，仍保持实时腐烂倍率。'},
+      {k:'MaxDeferredContainerJobs',t:'int',d:20000,min:100,max:100000,zh:'容器延后队列上限',en:'Max deferred container jobs',z:'主队列已满时可保存的延后容器任务数量。',e:'Bounded deferred container queue capacity.',r:'控制高峰期间积压任务的内存上限。'},
+      {k:'MaxPendingPlayerJobs',t:'int',d:1024,min:1,max:100000,zh:'玩家待处理队列上限',en:'Max pending player jobs',z:'主玩家库存补偿队列最大长度。',e:'Maximum primary player inventory queue length.',r:'控制玩家集中上线时的队列容量。'},
+      {k:'MaxDeferredPlayerJobs',t:'int',d:1024,min:1,max:100000,zh:'玩家延后队列上限',en:'Max deferred player jobs',z:'主队列已满时保留的登录库存快照数量。',e:'Deferred player snapshot queue capacity.',r:'队列满时超出容量的会话按正常腐烂处理。'},
+      {k:'MaxOwnerContainersScheduledPerEvent',t:'int',d:2048,min:1,max:8192,zh:'事件调度容器上限',en:'Max owner containers per event',z:'单次玩家上线或断线事件最多调度的相关容器数。',e:'Maximum related containers scheduled for one player event.',r:'限制权限变化事件的瞬时工作量。'},
+      {k:'MaxAccessPoliciesPerEvent',t:'int',d:2048,min:1,max:65536,zh:'事件策略上限',en:'Max access policies per event',z:'单次访问状态事件最多推进的策略数量。',e:'Maximum access policies advanced per access event.',r:'控制批量权限更新的单次负载。'},
+      {k:'MaxPendingAccessEvents',t:'int',d:4096,min:64,max:100000,zh:'访问事件队列上限',en:'Max pending access events',z:'待处理访问状态事件的最大数量。',e:'Maximum pending access-state events.',r:'同一玩家事件会合并，避免无限堆积。'},
+      {k:'MaxClaimPolicyPrincipals',t:'int',d:4096,min:1,max:65536,zh:'领地策略主体上限',en:'Max claim policy principals',z:'单条私人领地策略可包含的玩家和组主体总数。',e:'Maximum player and group principals in one claim policy.',r:'超出时私人领地不会悄然改用兜底语义。'},
+      {k:'MaxAccessPolicies',t:'int',d:10000,min:1,max:100000,zh:'访问策略总量上限',en:'Max access policies',z:'内存中保留的容器访问策略总数。',e:'Maximum access policies retained in memory.',r:'闲置策略会按 TTL 回收。'},
+      {k:'MaxAccessPoliciesPerPrincipal',t:'int',d:8192,min:1,max:65536,zh:'主体关联策略上限',en:'Max policies per principal',z:'一个玩家或组最多关联的策略数。',e:'Maximum policies associated with one player or group.',r:'防止单一主体绑定过多容器。'},
+      {k:'MaxAccessPolicyPrincipalReferences',t:'int',d:20000,min:1,max:200000,zh:'策略主体引用总量',en:'Max principal references',z:'所有策略中的玩家和组引用总预算。',e:'Total player/group reference budget across policies.',r:'控制策略索引的总内存规模。'},
+      {k:'AccessPolicyIdleHours',t:'float',d:720,min:.01,max:876000,step:.1,zh:'策略闲置回收小时',en:'Access policy idle hours',z:'无已加载容器绑定的策略达到此游戏小时数后可回收。',e:'Game hours before an unbound idle policy may be reclaimed.',r:'越小越省内存，但重载容器更可能建立新基线。'},
+      {k:'MaxTrackedPlayers',t:'int',d:100000,min:1,max:1000000,zh:'跟踪玩家上限',en:'Max tracked players',z:'可持久化跟踪的离线玩家数量。',e:'Maximum persisted offline player records.',r:'限制玩家状态存档规模。'},
+      {k:'PlayerStateIdleHours',t:'float',d:8760,min:.01,max:876000,step:.1,zh:'玩家状态闲置小时',en:'Player state idle hours',z:'已完成会话的离线状态达到此时长后可回收。',e:'Idle game hours before completed player state may be reclaimed.',r:'约 8760 小时是一年游戏时间。'},
+      {k:'MaxStateBytes',t:'int',d:16777216,min:65536,max:134217728,zh:'状态存档字节上限',en:'Max state bytes',z:'模组世界状态的目标字节上限。',e:'Target byte limit for persisted mod state.',r:'超限时优先裁剪闲置容器策略。'},
+      {k:'PlayerInventoryClasses',t:'list',d:['hotbar','backpack'],zh:'玩家库存类型',en:'Player inventory classes',z:'需要处理的库存 ClassName，使用逗号分隔。',e:'Inventory ClassName values to process, comma-separated.',r:'只应填写确实要保护的玩家库存。'},
+      {k:'ContainerBlockCodePatterns',t:'list',d:['game:chest-*','game:trunk-*','game:crate*','game:barrel*','game:storagevessel-*','game:stationarybasket-*','game:shelf-*','game:bookshelf*','game:displaycase-*','game:talldisplaycase-*','game:scrollrack*','game:woodbucket*','chiseltools:chiseledchest-*','chiseltools:chiseledstoragevessel-*','chiseltools:chiseledbarrel*','chiseltools:chiseledshelf-*'],zh:'容器方块代码模式',en:'Container block-code patterns',z:'要保护的容器方块代码通配符，使用逗号分隔。',e:'Container block-code glob patterns, comma-separated.',r:'避免使用 *，不要把机器和所有方块实体纳入。'}
+    ];
+    const text = {
+      zh:{title:'Offline No Spoil 1.5.0 配置生成器',subtitle:'修改下方默认值，实时审查结果，然后复制或下载可直接放入服务器的 JSON 配置。',reset:'恢复 1.5.0 默认值',copy:'复制 JSON',download:'下载配置文件',hint:'配置改动后重启服务器生效。字段会按模组的安全范围解释。',fieldsTitle:'配置字段',fieldsIntro:'每个字段包含用途、输入结果和审查说明。',outputTitle:'生成结果',outputIntro:'这是当前表单生成的完整 JSON。',auditTitle:'需求审查摘要',unlimited:'不限制（null）',true:'启用',false:'关闭',copied:'已复制 JSON。',downloaded:'已生成配置文件。',resetDone:'已恢复默认配置。',invalid:'请检查数值字段。'},
+      en:{title:'Offline No Spoil 1.5.0 Configuration Generator',subtitle:'Edit the defaults, review the live audit, then copy or download server-ready JSON.',reset:'Restore 1.5.0 defaults',copy:'Copy JSON',download:'Download config',hint:'Restart the server after changing the configuration. Values follow the mod safety ranges.',fieldsTitle:'Configuration fields',fieldsIntro:'Every field includes its purpose, current result, and review note.',outputTitle:'Generated result',outputIntro:'Complete JSON generated from the current form.',auditTitle:'Requirement review',unlimited:'Unlimited (null)',true:'Enabled',false:'Disabled',copied:'JSON copied.',downloaded:'Configuration file generated.',resetDone:'Defaults restored.',invalid:'Check the numeric fields.'}
+    };
+    let lang='zh';
+    const state={};
+    fields.forEach(f=>state[f.k]=Array.isArray(f.d)?[...f.d]:f.d);
+    const $=s=>document.querySelector(s);
+    function label(f){return lang==='zh'?f.zh:f.en;}
+    function desc(f){return lang==='zh'?f.z:f.e;}
+    function fieldResult(f,v){
+      const t=text[lang];
+      if(f.t==='bool') return v?t.true:t.false;
+      if(f.t==='nullable' && (v===null||v==='')) return t.unlimited;
+      if(f.k==='PlayerInventorySpoilMultiplier'||f.k==='ContainerSpoilMultiplier') return `${Number(v)*100}%`;
+      if(f.k==='FallbackContainerProtectionMode') return v==='WhenUnattended'?(lang==='zh'?'无人打开即保护':'Protect while unattended'):(lang==='zh'?'要求最后打开者离线':'Requires last opener offline');
+      if(f.t==='list') return Array.isArray(v)?`${v.length} ${lang==='zh'?'项':'items'}`:'';
+      return String(v);
+    }
+    const reviewEn={
+      Enabled:'Controls whether all offline spoil protection is enabled.',ProtectPlayerInventory:'Decides whether food carried by players receives offline compensation.',ProtectPlacedContainers:'When disabled, every container uses normal spoilage.',ProtectUnclaimedContainers:'Controls whether unclaimed containers participate in protection.',ProtectPublicClaimContainers:'Controls whether public facility containers participate in protection.',ProtectOverlappingClaimContainers:'Controls containers whose permissions cannot be assigned uniquely.',ProtectUnknownClaimContainers:'Controls containers with incomplete permission data.',PlayerInventorySpoilMultiplier:'Lower values preserve more food when players return.',ContainerSpoilMultiplier:'Controls container spoilage while it is protected and unattended.',MaxPlayerPerishHours:'Limits long-offline losses to the configured actual perish duration.',MaxContainerPerishHours:'Limits the maximum loss during one container reconciliation.',MaxSpoilageHours:'Compatibility-only field; it caps skipped hours, not actual perish.',MaxContainerSkippedHours:'Compatibility-only field; it caps skipped hours, not actual perish.',FallbackContainerProtectionMode:'The key protection condition for public and unclaimed containers.',MaxPlayerSlotsPerTick:'Higher values drain faster but increase work in one tick.',MaxPlayerWorkPerTick:'Limits complex nested-item work from affecting server ticks.',MaxPlayerSlotsPerSession:'Prevents one login from occupying the queue at once.',MaxContainerSlotsPerTick:'Higher values drain containers faster but increase tick pressure.',MaxContainerWorkPerTick:'Limits complex container work from affecting server ticks.',MaxSlotsPerContainer:'Controls the maximum size of a container handled by the mod.',MaxNestedDepth:'Prevents unusually deep item structures from recursing indefinitely.',MaxNestedStacksPerSlot:'Limits complex item contents in one root slot.',MaxPendingContainerJobs:'When full, jobs retry later while live spoilage remains active.',MaxDeferredContainerJobs:'Bounds memory used by backlog during busy periods.',MaxPendingPlayerJobs:'Controls queue capacity when many players join together.',MaxDeferredPlayerJobs:'Sessions beyond this capacity fall back to normal spoilage.',MaxOwnerContainersScheduledPerEvent:'Limits instant work caused by permission events.',MaxAccessPoliciesPerEvent:'Limits one batch of access-policy updates.',MaxPendingAccessEvents:'Events for one player are merged to avoid unbounded backlog.',MaxClaimPolicyPrincipals:'Private claims never silently change to fallback semantics when exceeded.',MaxAccessPolicies:'Idle policies can be reclaimed after their TTL.',MaxAccessPoliciesPerPrincipal:'Prevents one principal from binding too many containers.',MaxAccessPolicyPrincipalReferences:'Controls total memory used by policy indexes.',AccessPolicyIdleHours:'Smaller values save memory but may create new baselines after reload.',MaxTrackedPlayers:'Limits the size of persisted player state.',PlayerStateIdleHours:'Completed player state older than this may be reclaimed.',MaxStateBytes:'Idle container policies are trimmed first when the target is exceeded.',PlayerInventoryClasses:'Only include player inventories that should be protected.',ContainerBlockCodePatterns:'Avoid a broad * pattern; do not include machines.'
+    };
+    function review(f){return lang==='zh'?f.r:(reviewEn[f.k]||f.r);}
+    function control(f){
+      if(f.t==='bool') return `<input data-key="${f.k}" type="checkbox" ${state[f.k]?'checked':''}>`;
+      if(f.t==='select') return `<select data-key="${f.k}">${f.opts.map(o=>`<option ${o===state[f.k]?'selected':''}>${o}</option>`).join('')}</select>`;
+      if(f.t==='list') return `<input data-key="${f.k}" type="text" value="${escapeAttr(state[f.k].join(', '))}"><div class="control-note">${lang==='zh'?'逗号分隔':'Comma-separated'}</div>`;
+      if(f.t==='nullable') { const enabled=state[f.k]!==null; return `<label class="nullable"><input data-null="${f.k}" type="checkbox" ${!enabled?'checked':''}> ${text[lang].unlimited}</label><input data-key="${f.k}" type="number" min="${f.min??0}" step="${f.step??1}" value="${enabled?state[f.k]:''}" ${enabled?'':'disabled'}>`; }
+      return `<input data-key="${f.k}" type="number" min="${f.min??''}" max="${f.max??''}" step="${f.step??1}" value="${state[f.k]}">`;
+    }
+    function escapeAttr(v){return String(v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');}
+    function render(){
+      document.documentElement.lang=lang==='zh'?'zh-CN':'en';
+      document.querySelectorAll('[data-i18n]').forEach(el=>el.textContent=text[lang][el.dataset.i18n]);
+      $('#zhBtn').classList.toggle('active',lang==='zh'); $('#enBtn').classList.toggle('active',lang==='en');
+      $('#fields').innerHTML=fields.map(f=>`<article class="field"><div><div class="field-name">${f.k}</div><div class="field-meta">${label(f)}${f.legacy?' · '+(lang==='zh'?'兼容字段':'legacy'):''}</div></div><div class="description">${desc(f)}<div class="result ${f.legacy?'warn':'good'}"><strong>${lang==='zh'?'当前结果':'Current result'}：</strong>${fieldResult(f,state[f.k])}<br><span>${review(f)}</span></div></div><div>${control(f)}</div></article>`).join('');
+      document.querySelectorAll('[data-key]').forEach(el=>el.addEventListener('input',onInput)); document.querySelectorAll('[data-null]').forEach(el=>el.addEventListener('change',onNull));
+      updateOutput();
+    }
+    function onInput(e){ const k=e.target.dataset.key, f=fields.find(x=>x.k===k); if(f.t==='bool')state[k]=e.target.checked; else if(f.t==='list')state[k]=e.target.value.split(',').map(x=>x.trim()).filter(Boolean); else if(f.t==='select')state[k]=e.target.value; else {const n=Number(e.target.value);state[k]=Number.isFinite(n)?n:0;} updateOutput(); renderResultsOnly(); }
+    function onNull(e){ const k=e.target.dataset.null; state[k]=e.target.checked?null:Number($(`[data-key="${k}"]`).value)||0; render(); }
+    function config(){const out={}; fields.forEach(f=>out[f.k]=state[f.k]); return out;}
+    function updateOutput(){ $('#jsonOutput').textContent=JSON.stringify(config(),null,2); $('#auditOutput').innerHTML=audit().map(x=>`<div class="audit-item ${x.c}">${x.t}</div>`).join(''); }
+    function renderResultsOnly(){document.querySelectorAll('.field').forEach((el,i)=>{const f=fields[i], r=el.querySelector('.result'); r.innerHTML=`<strong>${lang==='zh'?'当前结果':'Current result'}：</strong>${fieldResult(f,state[f.k])}<br><span>${review(f)}</span>`;});}
+    function audit(){const c=config(),t=text[lang],a=[]; if(!c.Enabled)a.push({c:'warn',t:lang==='zh'?'总开关已关闭：所有玩家和容器都会正常腐烂。':'Master switch is disabled: players and containers use normal spoilage.'}); else { if(c.ProtectPlayerInventory){let s=c.PlayerInventorySpoilMultiplier*100; let cap=c.MaxPlayerPerishHours===null?(lang==='zh'?'不设实际腐烂上限': 'no actual perish cap'):`${c.MaxPlayerPerishHours}h`; a.push({c:'good',t:lang==='zh'?`玩家库存：离线受保护时按 ${s}% 腐烂，实际腐烂上限为 ${cap}。`:`Player inventory: ${s}% perish while offline, with an actual cap of ${cap}.`});} else a.push({c:'warn',t:lang==='zh'?'玩家库存保护关闭。':'Player inventory protection is disabled.'}); const enabled=['ProtectUnclaimedContainers','ProtectPublicClaimContainers','ProtectOverlappingClaimContainers','ProtectUnknownClaimContainers'].filter(k=>c[k]).length; a.push({c:enabled?'good':'warn',t:lang==='zh'?`兜底容器：${enabled}/4 类开启，模式为 ${c.FallbackContainerProtectionMode}。`:`Fallback containers: ${enabled}/4 categories enabled, mode ${c.FallbackContainerProtectionMode}.`}); if(c.FallbackContainerProtectionMode==='LastOpener'&&enabled)a.push({c:'warn',t:lang==='zh'?'LastOpener 模式下，从未记录最后打开者的容器会因 InvalidFallback 按正常速率腐烂。':'In LastOpener mode, containers without a recorded opener fall back to normal spoilage with InvalidFallback.'}); if(c.FallbackContainerProtectionMode==='WhenUnattended'&&enabled)a.push({c:'good',t:lang==='zh'?'WhenUnattended 模式不依赖最后打开者，只要无人打开便按容器倍率保护。':'WhenUnattended does not depend on a last opener; enabled fallback containers are protected whenever nobody is viewing.'}); if(c.MaxPlayerPerishHours!==null||c.MaxContainerPerishHours!==null)a.push({c:'good',t:lang==='zh'?`实际腐烂上限：玩家 ${c.MaxPlayerPerishHours??'不限'} 小时，容器 ${c.MaxContainerPerishHours??'不限'} 小时。`:`Actual perish caps: player ${c.MaxPlayerPerishHours??'unlimited'}h, container ${c.MaxContainerPerishHours??'unlimited'}h.`}); } if(c.PlayerInventorySpoilMultiplier>=1&&c.ContainerSpoilMultiplier>=1)a.push({c:'warn',t:lang==='zh'?'两个腐烂倍率都是 1：保护期间不会减速。':'Both spoil multipliers are 1: protected periods are not slowed.'}); a.push({c:'',t:lang==='zh'?`处理范围：${c.PlayerInventoryClasses.length} 种玩家库存，${c.ContainerBlockCodePatterns.length} 个容器模式。`:`Scope: ${c.PlayerInventoryClasses.length} player inventory classes and ${c.ContainerBlockCodePatterns.length} container patterns.`}); return a;}
+    $('#zhBtn').onclick=()=>{lang='zh';render();}; $('#enBtn').onclick=()=>{lang='en';render();}; $('#resetBtn').onclick=()=>{fields.forEach(f=>state[f.k]=Array.isArray(f.d)?[...f.d]:f.d);render();$('#status').textContent=text[lang].resetDone;}; $('#copyBtn').onclick=async()=>{try{await navigator.clipboard.writeText(JSON.stringify(config(),null,2));$('#status').textContent=text[lang].copied;}catch{$('#status').textContent=text[lang].invalid;}}; $('#downloadBtn').onclick=()=>{const blob=new Blob([JSON.stringify(config(),null,2)+'\n'],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='offlinenospoil.json';a.click();URL.revokeObjectURL(a.href);$('#status').textContent=text[lang].downloaded;};
+    render();
+  </script>
+</body>
+</html>

@@ -506,18 +506,16 @@ internal sealed class AccessPolicyTracker
 
     private bool CanReplacePolicy(ContainerAccessPolicy previous, ContainerAccessPolicy next)
     {
-        if (next.PlayerUids.Length + next.GroupIds.Length > maxClaimPolicyPrincipals) return false;
+        if (next.PrincipalCount > maxClaimPolicyPrincipals) return false;
         int projectedReferences = principalReferenceCount
-                                  - previous.PlayerUids.Length
-                                  - previous.GroupIds.Length
-                                  + next.PlayerUids.Length
-                                  + next.GroupIds.Length;
+                                  - previous.PrincipalCount
+                                  + next.PrincipalCount;
         if (projectedReferences > maxPrincipalReferences) return false;
 
-        foreach (string playerUid in next.PlayerUids)
+        foreach (string playerUid in next.IndexedPlayerUids)
         {
             int count = policiesByPlayer.TryGetValue(playerUid, out SortedSet<string>? keys) ? keys.Count : 0;
-            bool alreadyIndexed = previous.PlayerUids.Contains(playerUid, StringComparer.Ordinal);
+            bool alreadyIndexed = previous.IndexedPlayerUids.Contains(playerUid, StringComparer.Ordinal);
             if (!alreadyIndexed && count >= maxPoliciesPerPrincipal) return false;
         }
 
@@ -533,9 +531,9 @@ internal sealed class AccessPolicyTracker
 
     private bool CanIndex(ContainerAccessPolicy policy)
     {
-        return policy.PlayerUids.Length + policy.GroupIds.Length <= maxClaimPolicyPrincipals &&
-               principalReferenceCount + policy.PlayerUids.Length + policy.GroupIds.Length <= maxPrincipalReferences &&
-               policy.PlayerUids.All(uid => !policiesByPlayer.TryGetValue(uid, out SortedSet<string>? keys) || keys.Count < maxPoliciesPerPrincipal) &&
+        return policy.PrincipalCount <= maxClaimPolicyPrincipals &&
+               principalReferenceCount + policy.PrincipalCount <= maxPrincipalReferences &&
+               policy.IndexedPlayerUids.All(uid => !policiesByPlayer.TryGetValue(uid, out SortedSet<string>? keys) || keys.Count < maxPoliciesPerPrincipal) &&
                policy.GroupIds.All(groupId => !policiesByGroup.TryGetValue(groupId, out SortedSet<string>? keys) || keys.Count < maxPoliciesPerPrincipal);
     }
 
@@ -566,8 +564,8 @@ internal sealed class AccessPolicyTracker
 
     private void Index(ContainerAccessPolicy policy)
     {
-        principalReferenceCount += policy.PlayerUids.Length + policy.GroupIds.Length;
-        foreach (string playerUid in policy.PlayerUids)
+        principalReferenceCount += policy.PrincipalCount;
+        foreach (string playerUid in policy.IndexedPlayerUids)
         {
             if (!policiesByPlayer.TryGetValue(playerUid, out SortedSet<string>? keys))
                 policiesByPlayer[playerUid] = keys = new SortedSet<string>(StringComparer.Ordinal);
@@ -583,8 +581,8 @@ internal sealed class AccessPolicyTracker
 
     private void Unindex(ContainerAccessPolicy policy)
     {
-        principalReferenceCount = Math.Max(0, principalReferenceCount - policy.PlayerUids.Length - policy.GroupIds.Length);
-        foreach (string playerUid in policy.PlayerUids)
+        principalReferenceCount = Math.Max(0, principalReferenceCount - policy.PrincipalCount);
+        foreach (string playerUid in policy.IndexedPlayerUids)
         {
             if (!policiesByPlayer.TryGetValue(playerUid, out SortedSet<string>? keys)) continue;
             keys.Remove(policy.Key);

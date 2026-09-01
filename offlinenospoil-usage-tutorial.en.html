@@ -1,6 +1,6 @@
 <h1>Offline No Spoil</h1>
     <p>Vintage Story server-side offline spoilage protection guide</p>
-    <p>Version 1.4.1 | Mod ID: <code>offlinenospoil</code> | Server logic + client compatibility registration | Vintage Story 1.22.0+</p>
+    <p>Version 1.5.0 | Mod ID: <code>offlinenospoil</code> | Server logic + client compatibility registration | Vintage Story 1.22.0+</p>
 <div style="border-left: 4px solid #2f6f9f; padding: 8px 12px; margin: 12px 0; background-color: #f5f9fc;"><strong>In short:</strong> offline player hotbars and backpacks use <code>PlayerInventorySpoilMultiplier</code>; its default of <code>0</code> fully protects them. Matching containers are protected according to land-claim permissions or the last opener, and <code>ContainerSpoilMultiplier</code> also defaults to <code>0</code>.</div>
 
     <h2 id="start">1. Installation and first startup</h2>
@@ -25,7 +25,7 @@
     <p>Otherwise the game uses normal spoilage rules from Vanilla or other mods. Offline No Spoil changes only spoilage; drying, curing, ripening, melting, hardening, and machine processing are unaffected.</p>
 
     <h3>2.2 Player hotbar and backpack</h3>
-    <p>By default, only <code>hotbar</code> and <code>backpack</code> inventories are handled. After a player disconnects, the mod records in-game calendar time. When that player fully joins again, non-empty slots are processed in batches. A <code>PlayerInventorySpoilMultiplier</code> of <code>0</code> skips all offline spoilage, <code>0.5</code> skips half, and <code>1</code> uses normal spoilage. Set <code>MaxSpoilageHours</code> to cap the skipped time per login; earlier time beyond the cap is not compensated. Nested food in an item's <code>contents</code> attribute is also processed recursively. Separate slot and nested-work budgets prevent complex items from consuming one server tick.</p>
+    <p>By default, only <code>hotbar</code> and <code>backpack</code> inventories are handled. After a player disconnects, the mod records in-game calendar time. When that player fully joins again, non-empty slots are processed in batches. A <code>PlayerInventorySpoilMultiplier</code> of <code>0</code> skips all offline spoilage, <code>0.5</code> skips half, and <code>1</code> uses normal spoilage. Set <code>MaxPlayerPerishHours</code> to cap actual perish time per login; for example, <code>168</code> allows at most seven in-game days of actual spoilage. Nested food in an item's <code>contents</code> attribute is also processed recursively. Separate slot and nested-work budgets prevent complex items from consuming one server tick.</p>
     <p>The task captures item references at login, so items acquired or replaced afterward never inherit an older offline interval. If the server restarts before that inventory task finishes, those in-memory references cannot be verified safely; the unfinished interval falls back to normal spoilage. Later offline sessions are still recorded and protected normally.</p>
     <div style="border-left: 4px solid #e03e2d; padding: 8px 12px; margin: 12px 0; background-color: #fff5f5;"><strong>No historical reconstruction:</strong> the mod can compensate only time it successfully recorded. It cannot reliably restore spoilage from before installation or before a disconnect/protection baseline was recorded.</div>
 
@@ -92,7 +92,7 @@
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>1</code></td><td style="padding: 6px 8px; vertical-align: top;">No spoilage is skipped.</td><td style="padding: 6px 8px; vertical-align: top;">Troubleshooting or disabling effective container preservation.</td></tr>
       </tbody>
     </table>
-    <p><code>MaxContainerSkippedHours</code> can cap compensation for one container event. <code>null</code> means no cap. For example, <code>168</code> caps one calculation at 168 in-game hours.</p>
+    <p><code>MaxContainerPerishHours</code> caps actual spoilage in one protected-container reconciliation. <code>null</code> means no cap. The legacy <code>MaxContainerSkippedHours</code> still works but caps skipped time instead.</p>
 
     <h2 id="config">4. Default configuration and changes</h2>
     <p>The default <code>offlinenospoil.json</code> created on first startup is:</p>
@@ -106,8 +106,9 @@
   "ProtectUnknownClaimContainers": true,
   "PlayerInventorySpoilMultiplier": 0.0,
   "ContainerSpoilMultiplier": 0.0,
-  "MaxSpoilageHours": null,
-  "MaxContainerSkippedHours": null,
+  "MaxPlayerPerishHours": null,
+  "MaxContainerPerishHours": null,
+  "FallbackContainerProtectionMode": "LastOpener",
   "MaxPlayerSlotsPerTick": 64,
   "MaxPlayerWorkPerTick": 1024,
   "MaxPlayerSlotsPerSession": 512,
@@ -141,7 +142,9 @@
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>Enabled</code></td><td style="padding: 6px 8px; vertical-align: top;">Master switch. <code>false</code> disables player and container handling.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>ProtectPlayerInventory</code></td><td style="padding: 6px 8px; vertical-align: top;">Whether to process hotbars and backpacks; the offline spoilage multiplier is controlled by <code>PlayerInventorySpoilMultiplier</code>.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>PlayerInventorySpoilMultiplier</code></td><td style="padding: 6px 8px; vertical-align: top;">Player inventory spoilage multiplier while offline: <code>0</code> skips all spoilage, <code>0.5</code> skips half, and <code>1</code> uses normal spoilage.</td></tr>
-        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxSpoilageHours</code></td><td style="padding: 6px 8px; vertical-align: top;">Limits the offline spoilage time skipped for one player login, in in-game hours; <code>null</code> means unlimited. For example, <code>336</code> is about two weeks. This affects player inventory only.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerPerishHours</code></td><td style="padding: 6px 8px; vertical-align: top;">Caps actual player-inventory perish time during one offline session; <code>null</code> means unlimited. For example, <code>168</code> allows at most seven in-game days of actual perish.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxContainerPerishHours</code></td><td style="padding: 6px 8px; vertical-align: top;">Caps actual perish time during one protected-container reconciliation; <code>null</code> means unlimited.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>FallbackContainerProtectionMode</code></td><td style="padding: 6px 8px; vertical-align: top;"><code>LastOpener</code> preserves the last-opener rule; <code>WhenUnattended</code> protects enabled fallback containers whenever nobody is viewing them.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>ProtectPlacedContainers</code></td><td style="padding: 6px 8px; vertical-align: top;">Controls all matching-container protection. If false, the four fallback switches do not take effect.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>ProtectUnclaimedContainers</code></td><td style="padding: 6px 8px; vertical-align: top;">Enables the last-opener rule outside claims.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>ProtectPublicClaimContainers</code></td><td style="padding: 6px 8px; vertical-align: top;">Enables the last-opener rule for public claims.</td></tr>
@@ -220,7 +223,7 @@
     <ol>
       <li>Use a test world, a small amount of food with a known perish time, and a way to advance in-game time. Record the current spoilage value.</li>
       <li><strong>Inventory:</strong> test <code>PlayerInventorySpoilMultiplier</code> at <code>0</code>, <code>0.5</code>, and <code>1</code>. Put food in a hotbar or backpack, disconnect, advance time, and rejoin; confirm that all, half, or none of the offline spoilage is skipped.</li>
-      <li><strong>Player cap:</strong> set <code>MaxSpoilageHours</code> to <code>168</code> or <code>336</code>, stay offline longer than that, and confirm that no more than the configured in-game hours are skipped.</li>
+      <li><strong>Player cap:</strong> set <code>MaxPlayerPerishHours</code> to <code>168</code>, stay offline longer than that, and confirm that actual spoilage does not exceed seven in-game days.</li>
       <li><strong>Private claim:</strong> take every authorized user offline and leave the container closed, then advance time. Confirm the multiplier applies. Bring one <code>Use</code>-authorized user online and confirm normal spoilage resumes.</li>
       <li><strong>Fallback A/B:</strong> have A open and close an unclaimed container, then disconnect A. Advance time without opening it. Have B open and close it; while B is online it should spoil normally. It should protect again only after B disconnects.</li>
       <li>Disable one fallback switch, restart, and confirm that its matching category spoils normally.</li>
@@ -243,7 +246,7 @@
     <p>The mod does not rewrite completed spoilage history. It compensates only subsequent time after a valid offline/protection baseline exists. Time before installation, before the first fallback open, or before a claim-permission change can be confirmed is not retroactively compensated.</p>
 
     <h3>6.4 “Do player and container multipliers use the same setting?”</h3>
-    <p>No. <code>PlayerInventorySpoilMultiplier</code> controls hotbars and backpacks, while <code>ContainerSpoilMultiplier</code> controls containers that meet their protection conditions. Setting both to <code>0.5</code> counts half of the spoilage during each respective protected period. <code>MaxSpoilageHours</code> only caps the skipped time for one player login.</p>
+    <p>No. <code>PlayerInventorySpoilMultiplier</code> controls hotbars and backpacks, while <code>ContainerSpoilMultiplier</code> controls containers that meet their protection conditions. Setting both to <code>0.5</code> counts half of the spoilage during each respective protected period. Use <code>MaxPlayerPerishHours</code> and <code>MaxContainerPerishHours</code> to cap actual spoilage independently.</p>
 
     <h2 id="faq">7. FAQ</h2>
     <h3>Does another player opening a container permanently remove protection?</h3>

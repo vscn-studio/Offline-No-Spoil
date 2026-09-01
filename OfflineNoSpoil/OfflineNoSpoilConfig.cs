@@ -15,9 +15,16 @@ public sealed class OfflineNoSpoilConfig
     public bool ProtectUnknownClaimContainers { get; set; } = true;
     public float PlayerInventorySpoilMultiplier { get; set; } = 0f;
     public float ContainerSpoilMultiplier { get; set; } = 0f;
-    /// <summary>Maximum offline player-inventory spoilage time skipped per login session, in game hours.</summary>
+    /// <summary>Deprecated: maximum offline player-inventory time skipped per login session, in game hours.</summary>
     public double? MaxSpoilageHours { get; set; }
+    /// <summary>Maximum actual perish time applied to protected containers during one reconciliation, in game hours.</summary>
+    public double? MaxContainerPerishHours { get; set; }
+    /// <summary>Maximum actual perish time applied to player inventory during one offline session, in game hours.</summary>
+    public double? MaxPlayerPerishHours { get; set; }
+    /// <summary>Deprecated: maximum protected-container time skipped per reconciliation, in game hours.</summary>
     public double? MaxContainerSkippedHours { get; set; }
+    /// <summary>Fallback container policy: LastOpener requires a recorded opener; WhenUnattended protects whenever nobody is viewing.</summary>
+    public string FallbackContainerProtectionMode { get; set; } = "LastOpener";
     public int MaxPlayerSlotsPerTick { get; set; } = 64;
     public int MaxPlayerWorkPerTick { get; set; } = 1024;
     public int MaxPlayerSlotsPerSession { get; set; } = 512;
@@ -67,7 +74,12 @@ public sealed class OfflineNoSpoilConfig
         PlayerInventorySpoilMultiplier = ClampMultiplier(PlayerInventorySpoilMultiplier);
         ContainerSpoilMultiplier = ClampMultiplier(ContainerSpoilMultiplier);
         MaxSpoilageHours = ValidateOptionalHours(MaxSpoilageHours);
+        MaxPlayerPerishHours = ValidateOptionalHours(MaxPlayerPerishHours);
+        MaxContainerPerishHours = ValidateOptionalHours(MaxContainerPerishHours);
         MaxContainerSkippedHours = ValidateOptionalHours(MaxContainerSkippedHours);
+        FallbackContainerProtectionMode = string.Equals(FallbackContainerProtectionMode, "WhenUnattended", StringComparison.OrdinalIgnoreCase)
+            ? "WhenUnattended"
+            : "LastOpener";
         MaxPlayerSlotsPerTick = Math.Clamp(MaxPlayerSlotsPerTick, 1, 4096);
         MaxPlayerWorkPerTick = Math.Clamp(MaxPlayerWorkPerTick, 2, 65536);
         MaxPlayerSlotsPerSession = Math.Clamp(MaxPlayerSlotsPerSession, MaxPlayerSlotsPerTick, 16384);

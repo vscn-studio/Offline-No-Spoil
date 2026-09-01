@@ -9,6 +9,7 @@ namespace VSCNStudio.OfflineNoSpoil;
 
 internal sealed class ContainerAccessPolicy
 {
+    private const string UnattendedFallbackUid = "__offlineNoSpoil_unattended__";
     internal const int MaxPrincipals = 256;
     internal const int DefaultMaxPrincipals = MaxPrincipals;
     private const int MaxScopeKeyLength = 256;
@@ -24,8 +25,11 @@ internal sealed class ContainerAccessPolicy
     internal string Key { get; }
     internal string? ScopeKey { get; }
     internal bool IsFallback => !string.IsNullOrEmpty(ScopeKey);
+    internal bool IsUnattendedFallback => IsFallback && PlayerUids.Length == 1 && PlayerUids[0] == UnattendedFallbackUid;
     internal string[] PlayerUids { get; }
     internal int[] GroupIds { get; }
+    internal int PrincipalCount => IsUnattendedFallback ? 0 : PlayerUids.Length + GroupIds.Length;
+    internal IEnumerable<string> IndexedPlayerUids => IsUnattendedFallback ? Array.Empty<string>() : PlayerUids;
 
     internal static bool TryCreate(LandClaim? claim, out ContainerAccessPolicy? policy)
     {
@@ -113,7 +117,10 @@ internal sealed class ContainerAccessPolicy
                 return false;
             }
 
-            if (!TryCreateFallback(scopeKey, players[0], out policy))
+            bool restored = string.Equals(players[0], UnattendedFallbackUid, StringComparison.Ordinal)
+                ? TryCreateUnattendedFallback(scopeKey, out policy)
+                : TryCreateFallback(scopeKey, players[0], out policy);
+            if (!restored)
             {
                 failureReason = ContainerPolicyFailureReason.InvalidFallback;
                 return false;
@@ -142,6 +149,22 @@ internal sealed class ContainerAccessPolicy
         policy = new ContainerAccessPolicy(
             ComputeFallbackKey(scopeKey),
             new[] { playerUid },
+            Array.Empty<int>(),
+            scopeKey);
+        return true;
+    }
+
+    internal static bool TryCreateUnattendedFallback(string scopeKey, out ContainerAccessPolicy? policy)
+    {
+        if (string.IsNullOrWhiteSpace(scopeKey) || scopeKey.Length > MaxScopeKeyLength)
+        {
+            policy = null;
+            return false;
+        }
+
+        policy = new ContainerAccessPolicy(
+            ComputeFallbackKey($"U:{scopeKey}"),
+            new[] { UnattendedFallbackUid },
             Array.Empty<int>(),
             scopeKey);
         return true;

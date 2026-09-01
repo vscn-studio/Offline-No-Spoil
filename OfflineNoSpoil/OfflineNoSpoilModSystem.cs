@@ -195,7 +195,9 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
 
     internal double GetContainerSkippedHours(double protectedHours)
     {
-        return CalculateSkippedHours(protectedHours, Config.ContainerSpoilMultiplier, Config.MaxContainerSkippedHours);
+        return Config.MaxContainerPerishHours is { } perishCap
+            ? CalculateSkippedHoursFromPerishCap(protectedHours, Config.ContainerSpoilMultiplier, perishCap)
+            : CalculateSkippedHours(protectedHours, Config.ContainerSpoilMultiplier, Config.MaxContainerSkippedHours);
     }
 
     internal void RegisterAccessPolicy(string policyKey, OfflineNoSpoilContainerBehavior behavior)
@@ -461,9 +463,10 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             }
 
             double skippedHours = CalculateSkippedHours(
-                result.OfflineSessionHours,
-                Config.PlayerInventorySpoilMultiplier,
-                Config.MaxSpoilageHours);
+                result.OfflineSessionHours, Config.PlayerInventorySpoilMultiplier, Config.MaxSpoilageHours);
+            if (Config.MaxPlayerPerishHours is { } perishCap)
+                skippedHours = CalculateSkippedHoursFromPerishCap(
+                    result.OfflineSessionHours, Config.PlayerInventorySpoilMultiplier, perishCap);
             if (skippedHours <= 0.000001)
             {
                 tracker.CompleteOnlineSession(player.PlayerUID, result.Revision);
@@ -899,6 +902,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
 
     private bool HasAuthorizedPlayerOnline(ContainerAccessPolicy policy)
     {
+        if (policy.IsUnattendedFallback) return false;
         if (policy.PlayerUids.Any(tracker.IsOnline)) return true;
         return policy.GroupIds.Any(groupId => onlineMembersByGroup.TryGetValue(groupId, out int count) && count > 0);
     }
@@ -1008,7 +1012,11 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         }
 
         if (!ShouldProtectFallbackContainer(claims)) return false;
-        if (ContainerAccessPolicy.TryCreateFallback(GetFallbackScopeKey(position), lastOpenerUid, out policy))
+        bool unattended = string.Equals(Config.FallbackContainerProtectionMode, "WhenUnattended", StringComparison.OrdinalIgnoreCase);
+        bool created = unattended
+            ? ContainerAccessPolicy.TryCreateUnattendedFallback(GetFallbackScopeKey(position), out policy)
+            : ContainerAccessPolicy.TryCreateFallback(GetFallbackScopeKey(position), lastOpenerUid, out policy);
+        if (created)
         {
             failureReason = ContainerPolicyFailureReason.None;
             return true;
@@ -1066,6 +1074,16 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         if (!double.IsFinite(offlineHours) || offlineHours <= 0) return 0;
         double skipped = offlineHours * (1d - Math.Clamp(spoilMultiplier, 0f, 1f));
         if (maximum is > 0 && double.IsFinite(maximum.Value)) skipped = Math.Min(skipped, maximum.Value);
+        return double.IsFinite(skipped) && skipped > 0 ? skipped : 0;
+    }
+
+    internal static double CalculateSkippedHoursFromPerishCap(double offlineHours, float spoilMultiplier, double maximumPerishHours)
+    {
+        if (!double.IsFinite(offlineHours) || offlineHours <= 0) return 0;
+        double effectivePerish = offlineHours * Math.Clamp(spoilMultiplier, 0f, 1f);
+        if (double.IsFinite(maximumPerishHours) && maximumPerishHours > 0)
+            effectivePerish = Math.Min(effectivePerish, maximumPerishHours);
+        double skipped = offlineHours - effectivePerish;
         return double.IsFinite(skipped) && skipped > 0 ? skipped : 0;
     }
 

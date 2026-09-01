@@ -19,8 +19,10 @@ var tests = new (string Name, Action Run)[]
     ("access policy import limits", TestAccessPolicyImportLimits),
     ("access policy persistence", TestAccessPolicyPersistence),
     ("fallback access policy persistence", TestFallbackAccessPolicyPersistence),
+    ("unattended fallback access policy", TestUnattendedFallbackAccessPolicy),
     ("perish factor", TestPerishFactor),
     ("player spoilage cap", TestPlayerSpoilageCap),
+    ("actual perish cap", TestActualPerishCap),
     ("configuration limits", TestConfigurationLimits)
 };
 
@@ -449,6 +451,23 @@ static void TestFallbackAccessPolicyPersistence()
     AssertNear(30, snapshot.TotalProtectedHours);
 }
 
+static void TestUnattendedFallbackAccessPolicy()
+{
+    Assert(ContainerAccessPolicy.TryCreateUnattendedFallback("1, 2, 3 : 0", out ContainerAccessPolicy? policy));
+    Assert(policy!.IsFallback);
+    Assert(policy.IsUnattendedFallback);
+    var tracker = new AccessPolicyTracker();
+    Assert(tracker.EnsurePolicy(policy, 100, false));
+    Assert(tracker.TryGetSnapshot(policy.Key, 120, false, out AccessPolicySnapshot snapshot, out _));
+    Assert(snapshot.IsProtected);
+
+    Dictionary<string, PersistedAccessPolicyState> store = tracker.Export(120);
+    var restored = new AccessPolicyTracker();
+    restored.Import(store, 130);
+    Assert(restored.TryGetPolicy(policy.Key, out ContainerAccessPolicy? restoredPolicy));
+    Assert(restoredPolicy!.IsUnattendedFallback);
+}
+
 static void TestPerishFactor()
 {
     AssertNear(0.5, PerishReconciler.ComputePerishFactor(100, 120, 10));
@@ -466,6 +485,14 @@ static void TestPlayerSpoilageCap()
     AssertNear(0, OfflineNoSpoilModSystem.CalculateSkippedHours(1000, 1, 336));
 }
 
+static void TestActualPerishCap()
+{
+    AssertNear(832, OfflineNoSpoilModSystem.CalculateSkippedHoursFromPerishCap(1000, 0.2f, 168));
+    AssertNear(800, OfflineNoSpoilModSystem.CalculateSkippedHoursFromPerishCap(1000, 0.2f, 300));
+    AssertNear(500, OfflineNoSpoilModSystem.CalculateSkippedHoursFromPerishCap(1000, 0.5f, 600));
+    AssertNear(832, OfflineNoSpoilModSystem.CalculateSkippedHoursFromPerishCap(1000, 1f, 168));
+}
+
 static void TestConfigurationLimits()
 {
     var defaults = new OfflineNoSpoilConfig();
@@ -479,6 +506,9 @@ static void TestConfigurationLimits()
         PlayerInventorySpoilMultiplier = float.NaN,
         ContainerSpoilMultiplier = float.NaN,
         MaxSpoilageHours = -1,
+        MaxPlayerPerishHours = -1,
+        MaxContainerPerishHours = -1,
+        FallbackContainerProtectionMode = "unexpected",
         MaxContainerSlotsPerTick = 8,
         MaxSlotsPerContainer = 1000,
         MaxNestedDepth = 100,
@@ -495,6 +525,9 @@ static void TestConfigurationLimits()
     AssertNear(0, config.PlayerInventorySpoilMultiplier);
     AssertNear(0, config.ContainerSpoilMultiplier);
     Assert(config.MaxSpoilageHours is null);
+    Assert(config.MaxPlayerPerishHours is null);
+    Assert(config.MaxContainerPerishHours is null);
+    Assert(config.FallbackContainerProtectionMode == "LastOpener");
     Assert(config.MaxSlotsPerContainer == 1000);
     Assert(config.MaxNestedDepth == 16);
     Assert(config.MaxOwnerContainersScheduledPerEvent == 8192);
