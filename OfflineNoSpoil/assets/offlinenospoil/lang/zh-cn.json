@@ -1,0 +1,13 @@
+{
+  "tooltip-player": "Offline No Spoil · 离线后腐烂：{0} · 上限：{1}",
+  "tooltip-player-normal": "Offline No Spoil · 未保护 · 正常腐烂",
+  "tooltip-container-normal": "Offline No Spoil · 未保护 · 正常腐烂",
+  "tooltip-container": "Offline No Spoil · 关闭且无人使用：{0}{1} · 打开时正常",
+  "tooltip-paused": "暂停",
+  "tooltip-normal": "正常",
+  "tooltip-no-cap": "无上限",
+  "tooltip-percent": "{0}%",
+  "tooltip-hours": "{0} 小时",
+  "tooltip-days": "{0} 天",
+  "tooltip-cap-suffix": " · 上限：{0}"
+}

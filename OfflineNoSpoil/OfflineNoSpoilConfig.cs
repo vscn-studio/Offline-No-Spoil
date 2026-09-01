@@ -13,6 +13,7 @@ public sealed class OfflineNoSpoilConfig
     public bool ProtectPublicClaimContainers { get; set; } = true;
     public bool ProtectOverlappingClaimContainers { get; set; } = true;
     public bool ProtectUnknownClaimContainers { get; set; } = true;
+    public bool ShowOfflineNoSpoilInfo { get; set; } = true;
     public float PlayerInventorySpoilMultiplier { get; set; } = 0f;
     public float ContainerSpoilMultiplier { get; set; } = 0f;
     /// <summary>Deprecated: maximum offline player-inventory time skipped per login session, in game hours.</summary>

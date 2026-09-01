@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using Newtonsoft.Json;
+using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Server;
 using Vintagestory.GameContent;
@@ -39,6 +40,9 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     private readonly HashSet<string> accessEventQueuedPlayers = new(StringComparer.Ordinal);
     private readonly HashSet<string> emittedWarnings = new(StringComparer.Ordinal);
     private ICoreServerAPI? serverApi;
+    private ICoreClientAPI? clientApi;
+    private IServerNetworkChannel? tooltipServerChannel;
+    private IClientNetworkChannel? tooltipClientChannel;
     private PerishReconciler? reconciler;
     private long tickListenerId;
     private int groupRefreshTicks;
@@ -55,25 +59,40 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     {
         base.Start(api);
         api.RegisterBlockEntityBehaviorClass(BehaviorName, typeof(OfflineNoSpoilContainerBehavior));
+        api.RegisterCollectibleBehaviorClass("OfflineNoSpoil:Tooltip", typeof(OfflineNoSpoilTooltipBehavior));
+        api.Network.RegisterChannel("offlinenospoil.tooltip")
+            .RegisterMessageType<OfflineNoSpoilTooltipPacket>();
     }
 
     public override void AssetsFinalize(ICoreAPI api)
     {
         base.AssetsFinalize(api);
-        if (api.Side != EnumAppSide.Server) return;
-
-        foreach (Block block in api.World.Blocks)
+        if (api.Side == EnumAppSide.Server)
         {
-            if (block?.EntityClass is null) continue;
-            Type? entityType = api.ClassRegistry.GetBlockEntity(block.EntityClass);
-            if (entityType is null || !typeof(BlockEntityContainer).IsAssignableFrom(entityType)) continue;
+            foreach (Block block in api.World.Blocks)
+            {
+                if (block?.EntityClass is null) continue;
+                Type? entityType = api.ClassRegistry.GetBlockEntity(block.EntityClass);
+                if (entityType is null || !typeof(BlockEntityContainer).IsAssignableFrom(entityType)) continue;
 
-            BlockEntityBehaviorType[] existing = block.BlockEntityBehaviors ?? Array.Empty<BlockEntityBehaviorType>();
-            if (existing.Any(type => string.Equals(type.Name, BehaviorName, StringComparison.OrdinalIgnoreCase))) continue;
+                BlockEntityBehaviorType[] existing = block.BlockEntityBehaviors ?? Array.Empty<BlockEntityBehaviorType>();
+                if (existing.Any(type => string.Equals(type.Name, BehaviorName, StringComparison.OrdinalIgnoreCase))) continue;
 
-            block.BlockEntityBehaviors = existing
-                .Append(new BlockEntityBehaviorType { Name = BehaviorName })
-                .ToArray();
+                block.BlockEntityBehaviors = existing
+                    .Append(new BlockEntityBehaviorType { Name = BehaviorName })
+                    .ToArray();
+            }
+        }
+
+        if (api.Side == EnumAppSide.Client)
+        {
+            foreach (CollectibleObject collectible in api.World.Collectibles)
+            {
+                if (collectible is null || collectible.CollectibleBehaviors?.Any(behavior => behavior is OfflineNoSpoilTooltipBehavior) == true) continue;
+                collectible.CollectibleBehaviors = (collectible.CollectibleBehaviors ?? Array.Empty<CollectibleBehavior>())
+                    .Append(new OfflineNoSpoilTooltipBehavior(collectible))
+                    .ToArray();
+            }
         }
     }
 
@@ -81,6 +100,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     {
         base.StartServerSide(api);
         serverApi = api;
+        tooltipServerChannel = api.Network.GetChannel("offlinenospoil.tooltip");
         Config = LoadConfig(api);
         tracker = new OfflinePlayerTracker(Config);
         accessPolicyTracker = new AccessPolicyTracker(Config);
@@ -95,6 +115,15 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         api.Logger.Notification("[OfflineNoSpoil] Loaded. Work is budgeted and successful item/container operations are not logged.");
     }
 
+    public override void StartClientSide(ICoreClientAPI api)
+    {
+        base.StartClientSide(api);
+        clientApi = api;
+        OfflineNoSpoilTooltipRuntime.Clear();
+        tooltipClientChannel = api.Network.GetChannel("offlinenospoil.tooltip")
+            .SetMessageHandler<OfflineNoSpoilTooltipPacket>(OnTooltipState);
+    }
+
     public override void Dispose()
     {
         if (serverApi is not null)
@@ -107,6 +136,10 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         }
 
         containerJobs.Clear();
+        clientApi = null;
+        tooltipClientChannel = null;
+        OfflineNoSpoilTooltipRuntime.Clear();
+        tooltipServerChannel = null;
         deferredContainerJobs.Clear();
         deferredContainerSet.Clear();
         playerJobs.Clear();
@@ -132,6 +165,53 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     internal PlayerSnapshot GetPlayerSnapshot(string playerUid)
     {
         return tracker.GetSnapshot(playerUid, CurrentHours);
+    }
+
+    internal void SendPlayerTooltipState(IServerPlayer player)
+    {
+        tooltipServerChannel?.SendPacket(new OfflineNoSpoilTooltipPacket
+        {
+            Kind = TooltipStateKind.PlayerInventory,
+            ShowInfo = Config.ShowOfflineNoSpoilInfo,
+            PlayerProtected = Config.Enabled && Config.ProtectPlayerInventory,
+            PlayerMultiplier = Config.PlayerInventorySpoilMultiplier,
+            PlayerCapEnabled = Config.MaxPlayerPerishHours is > 0,
+            PlayerCapHours = Config.MaxPlayerPerishHours ?? 0,
+            PlayerInventoryClasses = Config.PlayerInventoryClasses ?? Array.Empty<string>()
+        }, player);
+    }
+
+    internal void SendContainerTooltipState(IServerPlayer player, Vintagestory.API.MathTools.BlockPos position, AccessPolicySnapshot snapshot, bool protectionAvailable = true)
+    {
+        tooltipServerChannel?.SendPacket(new OfflineNoSpoilTooltipPacket
+        {
+            Kind = TooltipStateKind.Container,
+            ShowInfo = Config.ShowOfflineNoSpoilInfo,
+            ContainerMultiplier = Config.ContainerSpoilMultiplier,
+            ContainerCapEnabled = Config.MaxContainerPerishHours is > 0,
+            ContainerCapHours = Config.MaxContainerPerishHours ?? 0,
+            X = position.X, Y = position.Y, Z = position.Z,
+            ProtectionAvailable = protectionAvailable,
+            ClosedProtected = Config.Enabled && Config.ProtectPlacedContainers && snapshot.IsProtected
+        }, player);
+    }
+
+    internal void ClearContainerTooltipState(IServerPlayer player, Vintagestory.API.MathTools.BlockPos position)
+    {
+        tooltipServerChannel?.SendPacket(new OfflineNoSpoilTooltipPacket
+        {
+            Kind = TooltipStateKind.Container, Clear = true,
+            X = position.X, Y = position.Y, Z = position.Z
+        }, player);
+    }
+
+    internal void ClearAllContainerTooltipStates(IServerPlayer player)
+    {
+        tooltipServerChannel?.SendPacket(new OfflineNoSpoilTooltipPacket
+        {
+            Kind = TooltipStateKind.Container,
+            ClearAllContainers = true
+        }, player);
     }
 
     internal bool IsPlayerOnline(string playerUid) => tracker.IsOnline(playerUid);
@@ -171,6 +251,13 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             snapshot = default;
             return false;
         }
+    }
+
+    private void OnTooltipState(OfflineNoSpoilTooltipPacket packet)
+    {
+        clientApi?.Event.EnqueueMainThreadTask(
+            () => OfflineNoSpoilTooltipRuntime.Apply(packet),
+            "offlinenospoil:apply-tooltip-state");
     }
 
     internal bool TryGetAccessPolicySnapshot(string policyKey, out AccessPolicySnapshot snapshot)
@@ -445,6 +532,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         try
         {
             OnlineResult result = tracker.MarkOnline(player.PlayerUID, CurrentHours);
+            SendPlayerTooltipState(player);
             AddOnlineGroupMemberships(player);
             QueueAccessStateChanged(player);
             if (!Config.Enabled || !Config.ProtectPlayerInventory)
@@ -491,6 +579,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             RemoveOnlineGroupMemberships(player);
             QueueAccessStateChanged(player);
             RemoveDisconnectedViewer(player.PlayerUID);
+            ClearAllContainerTooltipStates(player);
         }
         catch (Exception exception)
         {

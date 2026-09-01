@@ -1,0 +1,13 @@
+{
+  "tooltip-player": "Offline No Spoil · Offline: {0} spoilage · Cap: {1}",
+  "tooltip-player-normal": "Offline No Spoil · Unprotected · Normal spoilage",
+  "tooltip-container-normal": "Offline No Spoil · Unprotected · Normal spoilage",
+  "tooltip-container": "Offline No Spoil · Closed unattended: {0}{1} · Open: normal",
+  "tooltip-paused": "paused",
+  "tooltip-normal": "normal",
+  "tooltip-no-cap": "no cap",
+  "tooltip-percent": "{0}%",
+  "tooltip-hours": "{0}h",
+  "tooltip-days": "{0}d",
+  "tooltip-cap-suffix": " · Cap: {0}"
+}

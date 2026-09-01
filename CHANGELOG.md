@@ -8,6 +8,8 @@
 
 - 增加 `MaxPlayerPerishHours` 与 `MaxContainerPerishHours`，限制实际承受的腐败时间。
 - 增加 `FallbackContainerProtectionMode`；`WhenUnattended` 模式不依赖最后打开者。
+- 双端物品提示增加一行简洁的 Offline No Spoil 状态，显示离线/关闭后的腐烂比例与实际腐烂上限。
+- 增加 `ShowOfflineNoSpoilInfo` 配置开关及中英文状态文本；状态由服务端同步，客户端不自行推断保护结果。
 
 ### 更改
 

@@ -1,13 +1,13 @@
 # Offline No Spoil
 
-`Offline No Spoil` 是由 `VSCN-Studio` 开发的 Vintage Story 模组。保护逻辑只在服务端执行；客户端加载一个不执行逻辑的兼容行为，用于解析服务器同步的容器定义，避免进入服务器时产生大量“找不到行为”警告。
+`Offline No Spoil` 是由 `VSCN-Studio` 开发的 Vintage Story 双端模组。保护计算只在服务端执行；客户端接收服务端确认的状态，并可在易腐物品提示中显示一行简洁信息。
 
 ## 基本信息
 
 - 模组 ID：`offlinenospoil`
 - 当前版本：`1.5.0`
 - 游戏版本：Vintage Story `1.22.0` 及以上
-- 运行端：服务端逻辑 + 客户端兼容注册
+- 运行端：服务端保护逻辑 + 客户端状态显示
 - 客户端是否必须安装：是（与服务端相同版本）
 
 ## 功能
@@ -21,6 +21,7 @@
 - 兜底容器可按最后打开者保护，也可设为无人打开即保护。
 - 只调整 `EnumTransitionType.Perish`，不影响风干、腌制、成熟、融化、硬化或机器转换。
 - 玩家随身库存和容器均可独立配置离线腐败倍率与补偿上限。
+- 双端可在物品提示中显示一行 Offline No Spoil 状态，例如“离线后腐烂 20% · 上限 7 天”。
 - 支持用方块代码通配符添加其他模组的储物容器。
 
 ## 工作规则
@@ -30,6 +31,10 @@
 模组在玩家离线时记录游戏内日历时间。玩家下次完全进入游戏后，快捷栏和背包中的非空槽位会加入分批处理队列，并按 `PlayerInventorySpoilMultiplier` 跳过离线期间的腐败进度。`0` 表示完全跳过，`0.5` 表示只计算一半，`1` 表示按正常腐败处理。
 
 `MaxPlayerPerishHours` 限制玩家一次离线实际承受的腐败游戏小时数。例如离线 1000 小时、倍率为 `0.2`、上限为 `168` 时，最终只承受 168 小时腐败；设为 `null` 表示不限制。旧字段 `MaxSpoilageHours` 仍可用，但限制的是跳过时长，建议迁移。
+
+启用 `ShowOfflineNoSpoilInfo` 后，客户端会在可腐烂物品提示末尾追加一行状态。玩家库存示例为“Offline No Spoil · 离线后腐烂：20% · 上限：7 天”；容器示例为“Offline No Spoil · 关闭且无人使用：20% · 打开时正常”。提示只显示服务端已经确认的状态，不会在客户端猜测领地权限或策略结果。
+
+状态提示只说明 Offline No Spoil 的保护规则，不替代游戏原有的腐烂百分比或剩余时间。玩家库存状态在进入服务器时同步；容器状态在打开容器时同步。容器未打开、策略未建立或权限无法确认时，提示会显示未保护，避免把未知状态误报为防腐。
 
 队列始终使用玩家进入时捕获的物品引用，因此随后新获得或替换的物品不会误继承旧离线时长。服务器在玩家库存任务尚未完成时重启，无法安全验证该内存快照，该未完成时段会按正常腐烂回退；重启后的新离线会话仍会正常记录和保护。
 
@@ -60,7 +65,7 @@
 5. 首次启动会生成 `VintagestoryData/ModConfig/offlinenospoil.json`。
 6. 修改配置后重启服务器使其生效。
 
-客户端只注册 `OfflineNoSpoil` 行为名称，不执行保护逻辑、读取服务端配置或创建 tick 任务。压缩包根目录应直接包含 `modinfo.json` 和模组 DLL，不要同时安装 ZIP 与其解压副本。
+客户端会注册兼容的容器行为、接收状态同步并显示物品提示；腐烂倍率、离线补偿和权限判断仍只在服务端执行。压缩包根目录应直接包含 `modinfo.json` 和模组 DLL，不要同时安装 ZIP 与其解压副本。
 
 ## 详细教程
 
@@ -78,6 +83,7 @@
 | `ProtectPublicClaimContainers` | `true` | 保护公共领地容器；具体规则由 fallback 模式决定。 |
 | `ProtectOverlappingClaimContainers` | `true` | 保护重叠领地容器；具体规则由 fallback 模式决定。 |
 | `ProtectUnknownClaimContainers` | `true` | 保护权限无法确认的容器；具体规则由 fallback 模式决定。 |
+| `ShowOfflineNoSpoilInfo` | `true` | 在客户端物品提示中显示一行 Offline No Spoil 腐烂状态。 |
 | `PlayerInventorySpoilMultiplier` | `0` | 玩家离线时的库存腐败倍率；`0` 完全跳过、`0.5` 只跳过一半、`1` 正常腐败。 |
 | `ContainerSpoilMultiplier` | `0` | 全部授权使用者离线且无人打开时的容器腐败倍率。 |
 | `MaxPlayerPerishHours` | `null` | 单次玩家离线实际最多承受的腐败游戏小时数；`null` 不限制。 |

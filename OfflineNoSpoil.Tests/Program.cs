@@ -500,6 +500,7 @@ static void TestConfigurationLimits()
     Assert(defaults.ProtectPublicClaimContainers);
     Assert(defaults.ProtectOverlappingClaimContainers);
     Assert(defaults.ProtectUnknownClaimContainers);
+    Assert(defaults.ShowOfflineNoSpoilInfo);
 
     var config = new OfflineNoSpoilConfig
     {

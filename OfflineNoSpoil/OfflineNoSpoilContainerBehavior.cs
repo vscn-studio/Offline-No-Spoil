@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
+using Vintagestory.API.Server;
 using Vintagestory.GameContent;
 
 namespace VSCNStudio.OfflineNoSpoil;
@@ -373,7 +374,13 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
             Blockentity.MarkDirty(false);
         }
 
-        if (!EnsureCurrentPolicy(out AccessPolicySnapshot snapshot, out _)) return;
+        if (!EnsureCurrentPolicy(out AccessPolicySnapshot snapshot, out _))
+        {
+            if (player is IServerPlayer failedServerPlayer)
+                modSystem.SendContainerTooltipState(failedServerPlayer, Pos, default, false);
+            return;
+        }
+        if (player is IServerPlayer serverPlayer) modSystem.SendContainerTooltipState(serverPlayer, Pos, snapshot, true);
         if (!activeViewers.Add(player.PlayerUID)) return;
         modSystem.RegisterViewer(player.PlayerUID, this);
         if (activeViewers.Count == 1)
@@ -384,6 +391,13 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
     private void OnInventoryClosed(IPlayer player)
     {
         RemoveViewer(player.PlayerUID);
+        if (player is IServerPlayer serverPlayer && modSystem is not null)
+        {
+            if (TryGetSnapshot(out AccessPolicySnapshot snapshot))
+                modSystem.SendContainerTooltipState(serverPlayer, Pos, snapshot, true);
+            else
+                modSystem.ClearContainerTooltipState(serverPlayer, Pos);
+        }
     }
 
     private void RemoveViewer(string playerUid)
