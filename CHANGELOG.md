@@ -8,12 +8,23 @@
 
 - 增加 `MaxPlayerPerishHours` 与 `MaxContainerPerishHours`，限制实际承受的腐败时间。
 - 增加 `FallbackContainerProtectionMode`；`WhenUnattended` 模式不依赖最后打开者。
-- 双端物品提示增加一行简洁的 Offline No Spoil 状态，显示离线/关闭后的腐烂比例与实际腐烂上限。
+- 双端物品提示增加简洁的 Offline No Spoil 状态，显示离线/关闭后的腐烂比例与实际腐烂上限。
 - 增加 `ShowOfflineNoSpoilInfo` 配置开关及中英文状态文本；状态由服务端同步，客户端不自行推断保护结果。
+- 提示改为固定的多行短块布局，分别显示状态、适用时机、腐烂速度和实际上限，移除难以阅读的长句拼接。
+- 修复箱子提示无法显示的问题：容器状态改用 `InventoryID` 关联，并在客户端容器方块信息中显示状态；提示使用颜色区分保护、正常腐烂和上限。
+- 增加 `/offlinenospoil reload` 管理员命令，可在不重启服务器的情况下热重载配置并保留运行中的离线记录与访问策略。
 
 ### 更改
 
 - `MaxSpoilageHours` 与 `MaxContainerSkippedHours` 保留为旧配置兼容字段；新配置建议使用两个 `Max*PerishHours` 字段。
+
+### English summary
+
+- Added independent player/container spoil multipliers and actual perish-hour caps, while keeping the old skipped-hour fields for compatibility.
+- Added fallback container modes, bounded queues, policy limits, persistence safeguards, and expanded reconciliation tests.
+- Added synchronized bilingual status tooltips with color markup; container status now matches inventories by `InventoryID` and also appears in chest block info.
+- Added `/offlinenospoil reload` for administrator hot reload without restarting the server.
+- Updated the bilingual documentation and configuration generator with an ECharts spoilage timeline and editable JSON loading.
 
 ## [1.4.1] - 2026-08-16
 

@@ -11,7 +11,7 @@
       <li>将 <code>offlinenospoil-1.5.0.zip</code> 放进服务器和客户端的 <code>VintagestoryData/Mods</code> 目录。不要解压，也不要同时保留 ZIP 和同名解压副本。</li>
       <li>启动服务器，在日志中确认出现 <code>[OfflineNoSpoil] Loaded.</code>。</li>
       <li>首次启动后，服务器会生成 <code>VintagestoryData/ModConfig/offlinenospoil.json</code>。</li>
-      <li>按需要修改配置，然后<strong>重启服务器</strong>使配置生效。</li>
+      <li>按需要修改配置，然后执行 <code>/offlinenospoil reload</code> 使配置生效；也可以重启服务器。</li>
     </ol>
     <div style="border-left: 4px solid #2f6f9f; padding: 8px 12px; margin: 12px 0; background-color: #f5f9fc;">
       <strong>客户端需要安装：</strong>保护计算不会在客户端执行，但客户端必须加载双端模组以接收服务端状态并显示物品提示；不会添加资源包、界面或按键。
@@ -30,7 +30,10 @@
 
     <h3>2.2 玩家随身库存</h3>
     <p>默认仅处理 <code>hotbar</code> 和 <code>backpack</code>。玩家断线后，模组记录游戏内日历时间；玩家下次完整进入服务器时，快捷栏和背包中所有非空槽位会被分批处理。<code>PlayerInventorySpoilMultiplier</code> 为 <code>0</code> 时跳过全部离线腐败，为 <code>0.5</code> 时只跳过一半，为 <code>1</code> 时正常腐败。设置 <code>MaxPlayerPerishHours</code> 后，可限制一次登录实际承受的腐败时间；例如 <code>168</code> 最多承受 7 个游戏日腐败。物品 <code>contents</code> 属性中的嵌套食物也会递归处理。槽位数量与嵌套工作量分别受预算限制，避免复杂物品在一个服务器 tick 内占满处理时间。</p>
-    <p>任务在进入服务器时捕获当时的物品引用；之后新获得或替换的物品不会套用旧离线时长。若服务器在该玩家库存任务完成前重启，无法安全验证这些内存引用，未完成的那一段会按正常腐烂处理；重启后的新离线会话仍会正常记录和保护。启用 <code>ShowOfflineNoSpoilInfo</code> 时，玩家库存物品提示会显示“Offline No Spoil · 离线后腐烂：20% · 上限：7 天”这类一行状态。</p>
+    <p>任务在进入服务器时捕获当时的物品引用；之后新获得或替换的物品不会套用旧离线时长。若服务器在该玩家库存任务完成前重启，无法安全验证这些内存引用，未完成的那一段会按正常腐烂处理；重启后的新离线会话仍会正常记录和保护。启用 <code>ShowOfflineNoSpoilInfo</code> 时，玩家库存物品提示会追加以下短块：</p>
+    <pre><code>Offline No Spoil
+离线腐烂速度：20%
+实际上限：7 天</code></pre>
     <div style="border-left: 4px solid #e03e2d; padding: 8px 12px; margin: 12px 0; background-color: #fff5f5;">
       <strong>不追溯历史：</strong>模组只能补偿它已经开始记录之后的离线时间。安装前、断线状态尚未成功记录前的时间无法可靠恢复。
     </div>
@@ -46,7 +49,7 @@
         <tr><td style="padding: 6px 8px; vertical-align: top;">单一领地但所有者或权限无法可靠确认</td><td style="padding: 6px 8px; vertical-align: top;">最后打开该容器的玩家</td><td style="padding: 6px 8px; vertical-align: top;"><code>ProtectUnknownClaimContainers</code></td><td style="padding: 6px 8px; vertical-align: top;"><code>true</code></td></tr>
       </tbody>
     </table>
-    <p>如果领地查询本身抛出异常，或对应兜底开关关闭，容器会正常腐烂。这样能避免权限读取错误被利用成永久保鲜。打开容器时，服务端会向打开者同步一行状态；策略不可用时显示“Offline No Spoil · 未保护 · 正常腐烂”。</p>
+    <p>如果领地查询本身抛出异常，或对应兜底开关关闭，容器会正常腐烂。这样能避免权限读取错误被利用成永久保鲜。打开容器时，服务端会向打开者同步一个短块；随后查看箱子方块或其中的食物即可看到状态。策略不可用时显示“Offline No Spoil / 状态：正常腐烂”。提示颜色固定为青色标识、绿色保护、橙色正常腐烂、灰色上限。</p>
 
     <h3>2.4 私人领地容器规则</h3>
     <table style="border-collapse: collapse; width: 100%;" border="1">
@@ -104,6 +107,7 @@
     <p><code>MaxContainerPerishHours</code> 可限制一次受保护容器实际承受多少游戏小时腐败。设为 <code>null</code> 表示不限制；旧字段 <code>MaxContainerSkippedHours</code> 仍可用，但限制的是跳过时长。</p>
 
     <h2 id="config">4. 默认配置与调整方法</h2>
+    <p>修改配置后无需重启服务器。拥有 <code>controlserver</code> 权限的管理员执行 <code>/offlinenospoil reload</code> 即可热重载；当前离线记录、访问策略和已加载容器状态会继续保留，新设置从后续处理开始生效。</p>
     <p>首次启动后的默认 <code>offlinenospoil.json</code>：</p>
     <pre><code>{
   "Enabled": true,
@@ -153,7 +157,7 @@
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>Enabled</code></td><td style="padding: 6px 8px; vertical-align: top;">总开关。<code>false</code> 时模组不处理玩家库存或容器。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>ProtectPlayerInventory</code></td><td style="padding: 6px 8px; vertical-align: top;">是否处理快捷栏和背包；实际离线腐败倍率由 <code>PlayerInventorySpoilMultiplier</code> 控制。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>PlayerInventorySpoilMultiplier</code></td><td style="padding: 6px 8px; vertical-align: top;">玩家离线时的库存腐败倍率；<code>0</code> 完全跳过、<code>0.5</code> 只跳过一半、<code>1</code> 正常腐败。</td></tr>
-        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>ShowOfflineNoSpoilInfo</code></td><td style="padding: 6px 8px; vertical-align: top;">是否在易腐物品提示中显示一行 Offline No Spoil 状态。</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>ShowOfflineNoSpoilInfo</code></td><td style="padding: 6px 8px; vertical-align: top;">是否在易腐物品提示中显示 Offline No Spoil 状态块。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerPerishHours</code></td><td style="padding: 6px 8px; vertical-align: top;">限制单次离线玩家库存实际承受的腐败时间；<code>null</code> 不限制。例如 <code>168</code> 表示最多承受 7 个游戏日的腐败。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxContainerPerishHours</code></td><td style="padding: 6px 8px; vertical-align: top;">限制单次受保护容器实际承受的腐败时间；<code>null</code> 不限制。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>FallbackContainerProtectionMode</code></td><td style="padding: 6px 8px; vertical-align: top;"><code>LastOpener</code> 保留最后打开者规则；<code>WhenUnattended</code> 只要无人打开就保护启用的兜底容器。</td></tr>
@@ -185,12 +189,12 @@
 ]</code></pre>
     <ul>
       <li>只添加真正的储物容器。过宽规则可能把机器、工作台或特殊方块实体也纳入处理。</li>
-      <li>修改后重启服务器，再用测试食物验证实际方块代码是否命中。</li>
+      <li>修改后执行 <code>/offlinenospoil reload</code>，再用测试食物验证实际方块代码是否命中。</li>
       <li>列表最多保留 256 项；空项、重复项和超过 160 字符的项会在加载时被移除。</li>
     </ul>
 
     <h2 id="limits">5. 性能、安全上限与容器数量</h2>
-    <p>以下均为配置项，不是不可修改的固定额度。加载配置时会被钳制到安全范围；调整后必须重启服务器。容器总数本身没有一个单独的“世界箱子数量”上限，但每个不同访问集合或兜底位置都可能占用一条策略，因此应按服务器规模设置策略容量。</p>
+    <p>以下均为配置项，不是不可修改的固定额度。加载配置时会被钳制到安全范围；调整后执行 <code>/offlinenospoil reload</code> 即可生效。容器总数本身没有一个单独的“世界箱子数量”上限，但每个不同访问集合或兜底位置都可能占用一条策略，因此应按服务器规模设置策略容量。</p>
     <h3>5.1 每 tick、会话与队列预算</h3>
     <table style="border-collapse: collapse; width: 100%;" border="1">
       <thead><tr><th style="padding: 6px 8px; text-align: left;">字段</th><th style="padding: 6px 8px; text-align: left;">默认</th><th style="padding: 6px 8px; text-align: left;">有效范围与含义</th></tr></thead>
@@ -279,6 +283,6 @@
     <h2>8. 获取帮助时应提供什么</h2>
     <p>报告问题时，请提供模组版本、游戏版本、完整相关配置、容器方块代码、容器是否在领地内、领地权限截图或文字说明、最后打开者是否在线、是否有人正在打开、以及 <code>server-main.txt</code> 中相邻的完整错误段落。不要只截取一行异常信息。</p>
     <div style="border-left: 4px solid #2f6f9f; padding: 8px 12px; margin: 12px 0; background-color: #f5f9fc;">
-      本文档对应 Offline No Spoil 1.5.0。配置改动需要重启服务器；建议在正式世界启用前先完成第 6 节的测试。
+      本文档对应 Offline No Spoil 1.5.0。配置改动可使用 <code>/offlinenospoil reload</code>；建议在正式世界启用前先完成第 6 节的测试。
     </div>
 <p><strong>支持项目：</strong>如果本项目对你有帮助，可支持 Vintage Story 中文论坛（非官方）及相关维护工作：<a href="https://afdian.com/a/vscn-studio" target="_blank" rel="noopener">https://afdian.com/a/vscn-studio</a></p>

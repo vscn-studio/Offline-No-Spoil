@@ -1,13 +1,14 @@
 {
-  "tooltip-player": "Offline No Spoil · Offline: {0} spoilage · Cap: {1}",
-  "tooltip-player-normal": "Offline No Spoil · Unprotected · Normal spoilage",
-  "tooltip-container-normal": "Offline No Spoil · Unprotected · Normal spoilage",
-  "tooltip-container": "Offline No Spoil · Closed unattended: {0}{1} · Open: normal",
+  "tooltip-header": "<font color=\"#67c8df\"><strong>Offline No Spoil</strong></font>",
+  "tooltip-status-normal": "<font color=\"#f0b35a\">Status: normal spoilage</font>",
+  "tooltip-player-rate": "<font color=\"#72d391\">Offline spoilage rate: {0}</font>",
+  "tooltip-container-unused": "<font color=\"#72d391\">When unused, spoilage: {0}</font>",
+  "tooltip-container-open": "<font color=\"#f0b35a\">When open, spoilage: normal</font>",
+  "tooltip-cap": "<font color=\"#a9b9c4\">Actual cap: {0}</font>",
   "tooltip-paused": "paused",
   "tooltip-normal": "normal",
   "tooltip-no-cap": "no cap",
   "tooltip-percent": "{0}%",
   "tooltip-hours": "{0}h",
-  "tooltip-days": "{0}d",
-  "tooltip-cap-suffix": " · Cap: {0}"
+  "tooltip-days": "{0}d"
 }

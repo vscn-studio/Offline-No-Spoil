@@ -28,4 +28,5 @@ internal sealed class OfflineNoSpoilTooltipPacket
     [ProtoMember(15)] public string[] PlayerInventoryClasses { get; set; } = Array.Empty<string>();
     [ProtoMember(16)] public bool ProtectionAvailable { get; set; }
     [ProtoMember(17)] public bool ClearAllContainers { get; set; }
+    [ProtoMember(18)] public string InventoryId { get; set; } = string.Empty;
 }

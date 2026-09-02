@@ -9,6 +9,7 @@ namespace VSCNStudio.OfflineNoSpoil;
 internal static class OfflineNoSpoilTooltipRuntime
 {
     private static OfflineNoSpoilTooltipPacket? playerState;
+    private static readonly Dictionary<string, OfflineNoSpoilTooltipPacket> containersByInventoryId = new(StringComparer.Ordinal);
     private static readonly Dictionary<PositionKey, OfflineNoSpoilTooltipPacket> containers = new();
 
     internal static void Apply(OfflineNoSpoilTooltipPacket packet)
@@ -21,18 +22,28 @@ internal static class OfflineNoSpoilTooltipRuntime
 
         if (packet.ClearAllContainers)
         {
+            containersByInventoryId.Clear();
             containers.Clear();
             return;
         }
 
         PositionKey key = new(packet.X, packet.Y, packet.Z);
-        if (packet.Clear) containers.Remove(key);
-        else containers[key] = packet;
+        if (packet.Clear)
+        {
+            if (!string.IsNullOrWhiteSpace(packet.InventoryId)) containersByInventoryId.Remove(packet.InventoryId);
+            containers.Remove(key);
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(packet.InventoryId)) containersByInventoryId[packet.InventoryId] = packet;
+            containers[key] = packet;
+        }
     }
 
     internal static void Clear()
     {
         playerState = null;
+        containersByInventoryId.Clear();
         containers.Clear();
     }
 
@@ -53,14 +64,36 @@ internal static class OfflineNoSpoilTooltipRuntime
         }
         else if (slotInventory is InventoryBase inventory && inventory.Pos is not null)
         {
-            PositionKey key = new(inventory.Pos.X, inventory.Pos.Y, inventory.Pos.Z);
-            containers.TryGetValue(key, out state);
+            if (!string.IsNullOrWhiteSpace(inventory.InventoryID))
+                containersByInventoryId.TryGetValue(inventory.InventoryID, out state);
+            if (state is null)
+            {
+                PositionKey key = new(inventory.Pos.X, inventory.Pos.Y, inventory.Pos.Z);
+                containers.TryGetValue(key, out state);
+            }
         }
 
         if (state is null || !state.ShowInfo) return false;
         line = state.Kind == TooltipStateKind.PlayerInventory
             ? BuildPlayerLine(state)
             : BuildContainerLine(state);
+        return !string.IsNullOrEmpty(line);
+    }
+
+    internal static bool TryBuildContainerLine(InventoryBase inventory, out string line)
+    {
+        line = string.Empty;
+        OfflineNoSpoilTooltipPacket? state = null;
+        if (!string.IsNullOrWhiteSpace(inventory.InventoryID))
+            containersByInventoryId.TryGetValue(inventory.InventoryID, out state);
+        if (state is null && inventory.Pos is not null)
+        {
+            PositionKey key = new(inventory.Pos.X, inventory.Pos.Y, inventory.Pos.Z);
+            containers.TryGetValue(key, out state);
+        }
+
+        if (state is null || !state.ShowInfo) return false;
+        line = BuildContainerLine(state);
         return !string.IsNullOrEmpty(line);
     }
 
@@ -79,22 +112,37 @@ internal static class OfflineNoSpoilTooltipRuntime
 
     private static string BuildPlayerLine(OfflineNoSpoilTooltipPacket state)
     {
-        if (!state.PlayerProtected) return Lang.Get("offlinenospoil:tooltip-player-normal");
+        var lines = new List<string> { Lang.Get("offlinenospoil:tooltip-header") };
+        if (!state.PlayerProtected)
+        {
+            lines.Add(Lang.Get("offlinenospoil:tooltip-status-normal"));
+            return string.Join("\n", lines);
+        }
+
         string rate = FormatRate(state.PlayerMultiplier);
         string cap = state.PlayerCapEnabled ? FormatHours(state.PlayerCapHours) : Lang.Get("offlinenospoil:tooltip-no-cap");
-        return Lang.Get("offlinenospoil:tooltip-player", rate, cap);
+        lines.Add(Lang.Get("offlinenospoil:tooltip-player-rate", rate));
+        lines.Add(Lang.Get("offlinenospoil:tooltip-cap", cap));
+        return string.Join("\n", lines);
     }
 
     private static string BuildContainerLine(OfflineNoSpoilTooltipPacket state)
     {
-        if (!state.ProtectionAvailable) return Lang.Get("offlinenospoil:tooltip-container-normal");
+        var lines = new List<string> { Lang.Get("offlinenospoil:tooltip-header") };
+        if (!state.ProtectionAvailable)
+        {
+            lines.Add(Lang.Get("offlinenospoil:tooltip-status-normal"));
+            return string.Join("\n", lines);
+        }
+
         string closed = state.ClosedProtected
             ? FormatRate(state.ContainerMultiplier)
             : Lang.Get("offlinenospoil:tooltip-normal");
-        string cap = state.ClosedProtected && state.ContainerCapEnabled
-            ? Lang.Get("offlinenospoil:tooltip-cap-suffix", FormatHours(state.ContainerCapHours))
-            : string.Empty;
-        return Lang.Get("offlinenospoil:tooltip-container", closed, cap);
+        lines.Add(Lang.Get("offlinenospoil:tooltip-container-unused", closed));
+        lines.Add(Lang.Get("offlinenospoil:tooltip-container-open"));
+        if (state.ClosedProtected && state.ContainerCapEnabled)
+            lines.Add(Lang.Get("offlinenospoil:tooltip-cap", FormatHours(state.ContainerCapHours)));
+        return string.Join("\n", lines);
     }
 
     private static string FormatRate(float multiplier)

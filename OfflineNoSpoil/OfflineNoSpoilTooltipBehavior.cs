@@ -12,6 +12,6 @@ public sealed class OfflineNoSpoilTooltipBehavior : CollectibleBehavior
     public override void GetHeldItemInfo(ItemSlot inSlot, StringBuilder dsc, IWorldAccessor world, bool withDebugInfo)
     {
         if (OfflineNoSpoilTooltipRuntime.TryBuildLine(inSlot, world, out string line))
-            dsc.AppendLine().Append(line);
+            dsc.AppendLine().Append(line).AppendLine();
     }
 }

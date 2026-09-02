@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.Server;
@@ -66,10 +67,17 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
     public override void Initialize(ICoreAPI api, JsonObject properties)
     {
         base.Initialize(api, properties);
-        if (api.Side != EnumAppSide.Server || Blockentity is not BlockEntityContainer container) return;
+        if (Blockentity is not BlockEntityContainer container) return;
+
+        if (api.Side == EnumAppSide.Client)
+        {
+            inventory = container.Inventory;
+            IsActive = true;
+            return;
+        }
 
         modSystem = api.ModLoader.GetModSystem<OfflineNoSpoilModSystem>();
-        if (modSystem is null || !modSystem.IsContainerEligible(Block.Code.ToString())) return;
+        if (modSystem is null) return;
         inventory = container.Inventory;
         inventory.OnAcquireTransitionSpeed -= OnAcquireTransitionSpeed;
         inventory.OnAcquireTransitionSpeed += OnAcquireTransitionSpeed;
@@ -78,6 +86,12 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         inventory.OnInventoryClosed -= OnInventoryClosed;
         inventory.OnInventoryClosed += OnInventoryClosed;
         IsActive = true;
+
+        if (!modSystem.IsContainerEligible(Block.Code.ToString()))
+        {
+            protectionDisabled = true;
+            return;
+        }
 
         if (!EnsureCurrentPolicy(out AccessPolicySnapshot snapshot, out _)) return;
         if (!hasBaseline)
@@ -170,6 +184,14 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         base.OnBlockRemoved();
     }
 
+    public override void GetBlockInfo(IPlayer forPlayer, StringBuilder dsc)
+    {
+        base.GetBlockInfo(forPlayer, dsc);
+        if (Blockentity.Api?.Side == EnumAppSide.Client && inventory is not null &&
+            OfflineNoSpoilTooltipRuntime.TryBuildContainerLine(inventory, out string line))
+            dsc.AppendLine().Append(line).AppendLine();
+    }
+
     public override void OnBlockUnloaded()
     {
         Cleanup(true);
@@ -178,7 +200,8 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
 
     internal void RequestReconcile()
     {
-        if (!IsActive || protectionDisabled || modSystem is null || string.IsNullOrEmpty(accessPolicyKey)) return;
+        if (!IsActive || protectionDisabled || modSystem is null ||
+            !modSystem.IsContainerEligible(Block.Code.ToString()) || string.IsNullOrEmpty(accessPolicyKey)) return;
         if (reconcilePrepared && !reconcileRestartRequested)
         {
             reconcileRestartRequested = true;
@@ -190,7 +213,8 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
 
     internal ContainerReconcileResult Reconcile(PerishReconciler reconciler, int availableWork)
     {
-        if (!IsActive || protectionDisabled || modSystem is null || inventory is null)
+        if (!IsActive || protectionDisabled || modSystem is null ||
+            !modSystem.IsContainerEligible(Block.Code.ToString()) || inventory is null)
             return ContainerReconcileResult.Completed(0, 0);
         if (availableWork <= 0) return ContainerReconcileResult.Pending(0, 0);
 
@@ -330,13 +354,21 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         RemoveViewer(playerUid);
     }
 
+    internal void RefreshTooltip(IServerPlayer player)
+    {
+        if (modSystem is null || protectionDisabled) return;
+        if (TryGetSnapshot(out AccessPolicySnapshot snapshot))
+            modSystem.SendContainerTooltipState(player, Pos, inventory?.InventoryID ?? string.Empty, snapshot, true);
+    }
+
     private float OnAcquireTransitionSpeed(EnumTransitionType transitionType, ItemStack stack, float currentMultiplier)
     {
         try
         {
             if (transitionType != EnumTransitionType.Perish) return 1f;
             if (ReferenceEquals(stack, processingStack)) return processingFactor;
-            if (!IsActive || protectionDisabled || modSystem is null) return 1f;
+            if (!IsActive || protectionDisabled || modSystem is null ||
+                !modSystem.IsContainerEligible(Block.Code.ToString())) return 1f;
 
             AccessPolicySnapshot snapshot;
             if (Environment.TickCount64 >= nextPolicyValidationMilliseconds)
@@ -367,7 +399,10 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
 
     private void OnInventoryOpened(IPlayer player)
     {
-        if (!IsActive || protectionDisabled || modSystem is null || string.IsNullOrEmpty(player.PlayerUID)) return;
+        if (!IsActive || modSystem is null || string.IsNullOrEmpty(player.PlayerUID)) return;
+        if (protectionDisabled && modSystem.IsContainerEligible(Block.Code.ToString()))
+            RefreshConfiguration();
+        if (protectionDisabled) return;
         if (!string.Equals(lastOpenerUid, player.PlayerUID, StringComparison.Ordinal))
         {
             lastOpenerUid = player.PlayerUID;
@@ -377,10 +412,10 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         if (!EnsureCurrentPolicy(out AccessPolicySnapshot snapshot, out _))
         {
             if (player is IServerPlayer failedServerPlayer)
-                modSystem.SendContainerTooltipState(failedServerPlayer, Pos, default, false);
+                modSystem.SendContainerTooltipState(failedServerPlayer, Pos, inventory?.InventoryID ?? string.Empty, default, false);
             return;
         }
-        if (player is IServerPlayer serverPlayer) modSystem.SendContainerTooltipState(serverPlayer, Pos, snapshot, true);
+        if (player is IServerPlayer serverPlayer) modSystem.SendContainerTooltipState(serverPlayer, Pos, inventory?.InventoryID ?? string.Empty, snapshot, true);
         if (!activeViewers.Add(player.PlayerUID)) return;
         modSystem.RegisterViewer(player.PlayerUID, this);
         if (activeViewers.Count == 1)
@@ -394,9 +429,9 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         if (player is IServerPlayer serverPlayer && modSystem is not null)
         {
             if (TryGetSnapshot(out AccessPolicySnapshot snapshot))
-                modSystem.SendContainerTooltipState(serverPlayer, Pos, snapshot, true);
+                modSystem.SendContainerTooltipState(serverPlayer, Pos, inventory?.InventoryID ?? string.Empty, snapshot, true);
             else
-                modSystem.ClearContainerTooltipState(serverPlayer, Pos);
+                modSystem.ClearContainerTooltipState(serverPlayer, Pos, inventory?.InventoryID ?? string.Empty);
         }
     }
 
@@ -451,6 +486,29 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
 
         snapshot = current;
         return true;
+    }
+
+    internal void RefreshConfiguration()
+    {
+        if (!IsActive || modSystem is null || Blockentity.Api?.Side != EnumAppSide.Server) return;
+
+        if (!modSystem.IsContainerEligible(Block.Code.ToString()))
+        {
+            ClearPolicy();
+            protectionDisabled = true;
+            pending = false;
+            Blockentity.MarkDirty(false);
+            return;
+        }
+
+        protectionDisabled = false;
+        if (!EnsureCurrentPolicy(out AccessPolicySnapshot snapshot, out _))
+        {
+            protectionDisabled = true;
+            return;
+        }
+
+        RequestReconcile();
     }
 
     private bool TryGetSnapshot(out AccessPolicySnapshot snapshot)

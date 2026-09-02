@@ -1,6 +1,6 @@
 # Offline No Spoil
 
-`Offline No Spoil` 是由 `VSCN-Studio` 开发的 Vintage Story 双端模组。保护计算只在服务端执行；客户端接收服务端确认的状态，并可在易腐物品提示中显示一行简洁信息。
+`Offline No Spoil` 是由 `VSCN-Studio` 开发的 Vintage Story 双端模组。保护计算只在服务端执行；客户端接收服务端确认的状态，并可在易腐物品提示中显示简洁状态块。
 
 ## 基本信息
 
@@ -21,8 +21,9 @@
 - 兜底容器可按最后打开者保护，也可设为无人打开即保护。
 - 只调整 `EnumTransitionType.Perish`，不影响风干、腌制、成熟、融化、硬化或机器转换。
 - 玩家随身库存和容器均可独立配置离线腐败倍率与补偿上限。
-- 双端可在物品提示中显示一行 Offline No Spoil 状态，例如“离线后腐烂 20% · 上限 7 天”。
+- 双端可在物品提示中显示简洁的 Offline No Spoil 状态块，分别说明腐烂速度和实际上限。
 - 支持用方块代码通配符添加其他模组的储物容器。
+- 服务端管理员可使用 `/offlinenospoil reload` 热重载配置，无需重启服务器。
 
 ## 工作规则
 
@@ -32,9 +33,30 @@
 
 `MaxPlayerPerishHours` 限制玩家一次离线实际承受的腐败游戏小时数。例如离线 1000 小时、倍率为 `0.2`、上限为 `168` 时，最终只承受 168 小时腐败；设为 `null` 表示不限制。旧字段 `MaxSpoilageHours` 仍可用，但限制的是跳过时长，建议迁移。
 
-启用 `ShowOfflineNoSpoilInfo` 后，客户端会在可腐烂物品提示末尾追加一行状态。玩家库存示例为“Offline No Spoil · 离线后腐烂：20% · 上限：7 天”；容器示例为“Offline No Spoil · 关闭且无人使用：20% · 打开时正常”。提示只显示服务端已经确认的状态，不会在客户端猜测领地权限或策略结果。
+启用 `ShowOfflineNoSpoilInfo` 后，客户端会在可腐烂物品提示末尾追加一个固定的短块。玩家库存示例：
+
+```text
+Offline No Spoil
+离线腐烂速度：20%
+实际上限：7 天
+```
+
+容器示例（打开一次箱子后，查看箱子方块或其中的食物即可看到）：
+
+```text
+Offline No Spoil
+无人使用时腐烂速度：20%
+打开时腐烂速度：正常
+实际上限：7 天
+```
+
+提示只显示服务端已经确认的状态，不会在客户端猜测领地权限或策略结果。
+
+状态颜色保持固定含义：青色为模组标识，绿色为已启用的离线/无人使用保护，橙色为正常腐烂，灰色为实际上限。
 
 状态提示只说明 Offline No Spoil 的保护规则，不替代游戏原有的腐烂百分比或剩余时间。玩家库存状态在进入服务器时同步；容器状态在打开容器时同步。容器未打开、策略未建立或权限无法确认时，提示会显示未保护，避免把未知状态误报为防腐。
+
+配置修改后，拥有 `controlserver` 权限的管理员可执行 `/offlinenospoil reload`。命令会保留当前离线记录和访问策略，并刷新倍率、上限、队列预算及在线玩家的状态提示；新配置只影响后续处理，不会回溯已经完成的腐败计算。
 
 队列始终使用玩家进入时捕获的物品引用，因此随后新获得或替换的物品不会误继承旧离线时长。服务器在玩家库存任务尚未完成时重启，无法安全验证该内存快照，该未完成时段会按正常腐烂回退；重启后的新离线会话仍会正常记录和保护。
 
@@ -63,7 +85,7 @@
 3. 将同一个压缩包也放入客户端的 `VintagestoryData/Mods` 目录；客户端必须与服务端使用相同版本。
 4. 启动服务器，确认日志出现 `[OfflineNoSpoil] Loaded.`。
 5. 首次启动会生成 `VintagestoryData/ModConfig/offlinenospoil.json`。
-6. 修改配置后重启服务器使其生效。
+6. 修改配置后执行 `/offlinenospoil reload` 使其生效；也可以按需要重启服务器。
 
 客户端会注册兼容的容器行为、接收状态同步并显示物品提示；腐烂倍率、离线补偿和权限判断仍只在服务端执行。压缩包根目录应直接包含 `modinfo.json` 和模组 DLL，不要同时安装 ZIP 与其解压副本。
 
@@ -83,7 +105,7 @@
 | `ProtectPublicClaimContainers` | `true` | 保护公共领地容器；具体规则由 fallback 模式决定。 |
 | `ProtectOverlappingClaimContainers` | `true` | 保护重叠领地容器；具体规则由 fallback 模式决定。 |
 | `ProtectUnknownClaimContainers` | `true` | 保护权限无法确认的容器；具体规则由 fallback 模式决定。 |
-| `ShowOfflineNoSpoilInfo` | `true` | 在客户端物品提示中显示一行 Offline No Spoil 腐烂状态。 |
+| `ShowOfflineNoSpoilInfo` | `true` | 在客户端物品提示中显示 Offline No Spoil 腐烂状态块。 |
 | `PlayerInventorySpoilMultiplier` | `0` | 玩家离线时的库存腐败倍率；`0` 完全跳过、`0.5` 只跳过一半、`1` 正常腐败。 |
 | `ContainerSpoilMultiplier` | `0` | 全部授权使用者离线且无人打开时的容器腐败倍率。 |
 | `MaxPlayerPerishHours` | `null` | 单次玩家离线实际最多承受的腐败游戏小时数；`null` 不限制。 |

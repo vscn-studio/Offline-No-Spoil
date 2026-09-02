@@ -5,6 +5,7 @@ using System.Text;
 using Newtonsoft.Json;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Config;
 using Vintagestory.API.Server;
 using Vintagestory.GameContent;
 
@@ -67,7 +68,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     public override void AssetsFinalize(ICoreAPI api)
     {
         base.AssetsFinalize(api);
-        if (api.Side == EnumAppSide.Server)
+        if (api.Side == EnumAppSide.Server || api.Side == EnumAppSide.Client)
         {
             foreach (Block block in api.World.Blocks)
             {
@@ -111,6 +112,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         api.Event.PlayerNowPlaying += OnPlayerNowPlaying;
         api.Event.PlayerDisconnect += OnPlayerDisconnect;
         tickListenerId = api.Event.RegisterGameTickListener(OnServerTick, 50);
+        RegisterCommands(api);
 
         api.Logger.Notification("[OfflineNoSpoil] Loaded. Work is budgeted and successful item/container operations are not logged.");
     }
@@ -181,7 +183,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         }, player);
     }
 
-    internal void SendContainerTooltipState(IServerPlayer player, Vintagestory.API.MathTools.BlockPos position, AccessPolicySnapshot snapshot, bool protectionAvailable = true)
+    internal void SendContainerTooltipState(IServerPlayer player, Vintagestory.API.MathTools.BlockPos position, string inventoryId, AccessPolicySnapshot snapshot, bool protectionAvailable = true)
     {
         tooltipServerChannel?.SendPacket(new OfflineNoSpoilTooltipPacket
         {
@@ -191,16 +193,18 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             ContainerCapEnabled = Config.MaxContainerPerishHours is > 0,
             ContainerCapHours = Config.MaxContainerPerishHours ?? 0,
             X = position.X, Y = position.Y, Z = position.Z,
+            InventoryId = inventoryId ?? string.Empty,
             ProtectionAvailable = protectionAvailable,
             ClosedProtected = Config.Enabled && Config.ProtectPlacedContainers && snapshot.IsProtected
         }, player);
     }
 
-    internal void ClearContainerTooltipState(IServerPlayer player, Vintagestory.API.MathTools.BlockPos position)
+    internal void ClearContainerTooltipState(IServerPlayer player, Vintagestory.API.MathTools.BlockPos position, string inventoryId)
     {
         tooltipServerChannel?.SendPacket(new OfflineNoSpoilTooltipPacket
         {
             Kind = TooltipStateKind.Container, Clear = true,
+            InventoryId = inventoryId ?? string.Empty,
             X = position.X, Y = position.Y, Z = position.Z
         }, player);
     }
@@ -387,6 +391,65 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             var config = new OfflineNoSpoilConfig();
             config.Validate();
             return config;
+        }
+    }
+
+    private void RegisterCommands(ICoreServerAPI api)
+    {
+        api.ChatCommands
+            .GetOrCreate("offlinenospoil")
+            .WithDescription("Offline No Spoil server controls")
+            .RequiresPrivilege(Privilege.controlserver)
+            .BeginSubCommand("reload")
+            .WithDescription("Reload offlinenospoil.json without restarting the server")
+            .HandleWith(_ => ReloadConfig());
+    }
+
+    private TextCommandResult ReloadConfig()
+    {
+        if (serverApi is null) return TextCommandResult.Error("Offline No Spoil server API is not ready.");
+
+        OfflineNoSpoilConfig previous = Config;
+        try
+        {
+            OfflineNoSpoilConfig reloaded = LoadConfig(serverApi);
+            Config = reloaded;
+            tracker.Reconfigure(reloaded);
+            accessPolicyTracker.Reconfigure(reloaded);
+            reconciler = new PerishReconciler(serverApi, reloaded);
+
+            OfflineNoSpoilContainerBehavior[] loadedContainers = containersByAccessPolicy.Values
+                .SelectMany(values => values)
+                .Concat(containersByViewer.Values.SelectMany(values => values))
+                .Distinct()
+                .ToArray();
+            foreach (OfflineNoSpoilContainerBehavior behavior in loadedContainers)
+                behavior.RefreshConfiguration();
+
+            Dictionary<string, IServerPlayer> onlinePlayers = serverApi.World.AllOnlinePlayers
+                .OfType<IServerPlayer>()
+                .Where(player => !string.IsNullOrEmpty(player.PlayerUID))
+                .ToDictionary(player => player.PlayerUID, StringComparer.Ordinal);
+            foreach (IServerPlayer serverPlayer in onlinePlayers.Values)
+            {
+                ClearAllContainerTooltipStates(serverPlayer);
+                SendPlayerTooltipState(serverPlayer);
+            }
+            foreach ((string playerUid, HashSet<OfflineNoSpoilContainerBehavior> behaviors) in containersByViewer)
+            {
+                if (!onlinePlayers.TryGetValue(playerUid, out IServerPlayer? serverPlayer)) continue;
+                foreach (OfflineNoSpoilContainerBehavior behavior in behaviors)
+                    behavior.RefreshTooltip(serverPlayer);
+            }
+
+            serverApi.Logger.Notification($"[OfflineNoSpoil] Configuration reloaded. Enabled={reloaded.Enabled}, PlayerMultiplier={reloaded.PlayerInventorySpoilMultiplier}, ContainerMultiplier={reloaded.ContainerSpoilMultiplier}.");
+            return TextCommandResult.Success("Offline No Spoil configuration reloaded.");
+        }
+        catch (Exception exception)
+        {
+            Config = previous;
+            serverApi.Logger.Error($"[OfflineNoSpoil] Failed to reload configuration; keeping the previous configuration. {exception}");
+            return TextCommandResult.Error("Offline No Spoil configuration reload failed; previous settings remain active.");
         }
     }
 

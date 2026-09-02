@@ -9,7 +9,7 @@
       <li>Put <code>offlinenospoil-1.5.0.zip</code> in both the server's and client's <code>VintagestoryData/Mods</code> folders. Do not unzip it, and do not keep both the ZIP and an unpacked duplicate.</li>
       <li>Start the server and confirm that the log contains <code>[OfflineNoSpoil] Loaded.</code>.</li>
       <li>First startup creates <code>VintagestoryData/ModConfig/offlinenospoil.json</code>.</li>
-      <li>Edit the configuration as needed, then <strong>restart the server</strong> for the change to take effect.</li>
+      <li>Edit the configuration as needed, then run <code>/offlinenospoil reload</code>; restarting the server also applies the change.</li>
     </ol>
     <div style="border-left: 4px solid #2f6f9f; padding: 8px 12px; margin: 12px 0; background-color: #f5f9fc;"><strong>Client installation required:</strong> protection calculations run only on the server, but the client must load the universal mod to receive authoritative state and show item tooltip status. No client resource pack, interface, or key binding is added.</div>
     <p>To update, stop the server and replace the previous ZIP with the new one. Do not overwrite mod files while the server is running.</p>
@@ -26,7 +26,10 @@
 
     <h3>2.2 Player hotbar and backpack</h3>
     <p>By default, only <code>hotbar</code> and <code>backpack</code> inventories are handled. After a player disconnects, the mod records in-game calendar time. When that player fully joins again, non-empty slots are processed in batches. A <code>PlayerInventorySpoilMultiplier</code> of <code>0</code> skips all offline spoilage, <code>0.5</code> skips half, and <code>1</code> uses normal spoilage. Set <code>MaxPlayerPerishHours</code> to cap actual perish time per login; for example, <code>168</code> allows at most seven in-game days of actual spoilage. Nested food in an item's <code>contents</code> attribute is also processed recursively. Separate slot and nested-work budgets prevent complex items from consuming one server tick.</p>
-    <p>The task captures item references at login, so items acquired or replaced afterward never inherit an older offline interval. If the server restarts before that inventory task finishes, those in-memory references cannot be verified safely; the unfinished interval falls back to normal spoilage. Later offline sessions are still recorded and protected normally. With <code>ShowOfflineNoSpoilInfo</code> enabled, player food tooltips include a concise line such as “Offline No Spoil · Offline: 20% spoilage · Cap: 7d”.</p>
+    <p>The task captures item references at login, so items acquired or replaced afterward never inherit an older offline interval. If the server restarts before that inventory task finishes, those in-memory references cannot be verified safely; the unfinished interval falls back to normal spoilage. Later offline sessions are still recorded and protected normally. With <code>ShowOfflineNoSpoilInfo</code> enabled, player food tooltips append a fixed short block:</p>
+    <pre><code>Offline No Spoil
+Offline spoilage rate: 20%
+Actual cap: 7d</code></pre>
     <div style="border-left: 4px solid #e03e2d; padding: 8px 12px; margin: 12px 0; background-color: #fff5f5;"><strong>No historical reconstruction:</strong> the mod can compensate only time it successfully recorded. It cannot reliably restore spoilage from before installation or before a disconnect/protection baseline was recorded.</div>
 
     <h3>2.3 Container categories and subjects</h3>
@@ -40,7 +43,7 @@
         <tr><td style="padding: 6px 8px; vertical-align: top;">One claim with unknown owner or permissions</td><td style="padding: 6px 8px; vertical-align: top;">The player who last opened this container</td><td style="padding: 6px 8px; vertical-align: top;"><code>ProtectUnknownClaimContainers</code></td><td style="padding: 6px 8px; vertical-align: top;"><code>true</code></td></tr>
       </tbody>
     </table>
-    <p>If the claim lookup itself fails, or if the matching fallback switch is disabled, the container spoils normally. A permission lookup error is deliberately not treated as permanent preservation. When a container is opened, the server sends the opener a one-line status; unavailable protection is shown as “Offline No Spoil · Unprotected · Normal spoilage”.</p>
+    <p>If the claim lookup itself fails, or if the matching fallback switch is disabled, the container spoils normally. A permission lookup error is deliberately not treated as permanent preservation. When a container is opened, the server sends the opener a short status block; then the chest block or its food items show the status. Unavailable protection is shown as “Offline No Spoil / Status: normal spoilage”. Colors are fixed: cyan identifies the mod, green means protection, orange means normal spoilage, and gray is the cap.</p>
 
     <h3>2.4 Private-claim container rules</h3>
     <table style="border-collapse: collapse; width: 100%;" border="1">
@@ -96,6 +99,7 @@
     <p><code>MaxContainerPerishHours</code> caps actual spoilage in one protected-container reconciliation. <code>null</code> means no cap. The legacy <code>MaxContainerSkippedHours</code> still works but caps skipped time instead.</p>
 
     <h2 id="config">4. Default configuration and changes</h2>
+    <p>After editing the configuration, a restart is not required. An administrator with <code>controlserver</code> privilege can run <code>/offlinenospoil reload</code>; offline records, access policies, and loaded container state are preserved, and the new settings apply to subsequent work.</p>
     <p>The default <code>offlinenospoil.json</code> created on first startup is:</p>
     <pre><code>{
   "Enabled": true,
@@ -144,7 +148,7 @@
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>Enabled</code></td><td style="padding: 6px 8px; vertical-align: top;">Master switch. <code>false</code> disables player and container handling.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>ProtectPlayerInventory</code></td><td style="padding: 6px 8px; vertical-align: top;">Whether to process hotbars and backpacks; the offline spoilage multiplier is controlled by <code>PlayerInventorySpoilMultiplier</code>.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>PlayerInventorySpoilMultiplier</code></td><td style="padding: 6px 8px; vertical-align: top;">Player inventory spoilage multiplier while offline: <code>0</code> skips all spoilage, <code>0.5</code> skips half, and <code>1</code> uses normal spoilage.</td></tr>
-        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>ShowOfflineNoSpoilInfo</code></td><td style="padding: 6px 8px; vertical-align: top;">Shows one concise Offline No Spoil status line in perishable-item tooltips.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>ShowOfflineNoSpoilInfo</code></td><td style="padding: 6px 8px; vertical-align: top;">Shows a concise Offline No Spoil status block in perishable-item tooltips.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerPerishHours</code></td><td style="padding: 6px 8px; vertical-align: top;">Caps actual player-inventory perish time during one offline session; <code>null</code> means unlimited. For example, <code>168</code> allows at most seven in-game days of actual perish.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxContainerPerishHours</code></td><td style="padding: 6px 8px; vertical-align: top;">Caps actual perish time during one protected-container reconciliation; <code>null</code> means unlimited.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>FallbackContainerProtectionMode</code></td><td style="padding: 6px 8px; vertical-align: top;"><code>LastOpener</code> preserves the last-opener rule; <code>WhenUnattended</code> protects enabled fallback containers whenever nobody is viewing them.</td></tr>
@@ -181,7 +185,7 @@
     </ul>
 
     <h2 id="limits">5. Performance, safety, and container limits</h2>
-    <p>These are configuration values, not unchangeable quotas. Values are clamped to safe ranges when the configuration loads, and a server restart is required after changing them. There is no separate world-wide chest-count limit, but each distinct access set or fallback location can consume one policy, so policy capacity should match server scale.</p>
+    <p>These are configuration values, not unchangeable quotas. Values are clamped to safe ranges when the configuration loads; run <code>/offlinenospoil reload</code> after changing them. There is no separate world-wide chest-count limit, but each distinct access set or fallback location can consume one policy, so policy capacity should match server scale.</p>
     <h3>5.1 Tick, session, and queue budgets</h3>
     <table style="border-collapse: collapse; width: 100%;" border="1">
       <thead><tr><th style="padding: 6px 8px; text-align: left;">Field</th><th style="padding: 6px 8px; text-align: left;">Default</th><th style="padding: 6px 8px; text-align: left;">Range and purpose</th></tr></thead>

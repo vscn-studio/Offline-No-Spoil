@@ -12,11 +12,11 @@ internal sealed class AccessPolicyTracker
     internal const double DefaultIdleHours = 720;
     private const long LegacyEpochSeed = 1_000_000_000_000_000_000;
 
-    private readonly int maxPolicies;
-    private readonly int maxPoliciesPerPrincipal;
-    private readonly int maxPrincipalReferences;
-    private readonly int maxClaimPolicyPrincipals;
-    private readonly double idleHours;
+    private int maxPolicies;
+    private int maxPoliciesPerPrincipal;
+    private int maxPrincipalReferences;
+    private int maxClaimPolicyPrincipals;
+    private double idleHours;
     private readonly Dictionary<string, AccessPolicyState> states = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SortedSet<string>> policiesByPlayer = new(StringComparer.Ordinal);
     private readonly Dictionary<int, SortedSet<string>> policiesByGroup = new();
@@ -51,6 +51,17 @@ internal sealed class AccessPolicyTracker
         this.maxPrincipalReferences = Math.Clamp(maxPrincipalReferences, 1, 1000000);
         this.maxClaimPolicyPrincipals = Math.Clamp(maxClaimPolicyPrincipals, 1, 65536);
         this.idleHours = double.IsFinite(idleHours) && idleHours > 0 ? idleHours : DefaultIdleHours;
+    }
+
+    internal void Reconfigure(OfflineNoSpoilConfig config)
+    {
+        maxPolicies = Math.Clamp(config.MaxAccessPolicies, 1, 100000);
+        maxPoliciesPerPrincipal = Math.Clamp(config.MaxAccessPoliciesPerPrincipal, 1, 100000);
+        maxPrincipalReferences = Math.Clamp(config.MaxAccessPolicyPrincipalReferences, 1, 1000000);
+        maxClaimPolicyPrincipals = Math.Clamp(config.MaxClaimPolicyPrincipals, 1, 65536);
+        idleHours = double.IsFinite(config.AccessPolicyIdleHours) && config.AccessPolicyIdleHours > 0
+            ? config.AccessPolicyIdleHours
+            : DefaultIdleHours;
     }
 
     internal int Count => states.Count;

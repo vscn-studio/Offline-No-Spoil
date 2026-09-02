@@ -8,8 +8,8 @@ internal sealed class OfflinePlayerTracker
 {
     private readonly Dictionary<string, PlayerState> states = new(StringComparer.Ordinal);
     private readonly HashSet<string> onlinePlayers = new(StringComparer.Ordinal);
-    private readonly int maxTrackedPlayers;
-    private readonly double idleHours;
+    private int maxTrackedPlayers;
+    private double idleHours;
 
     internal OfflinePlayerTracker()
         : this(100000, 8760)
@@ -25,6 +25,14 @@ internal sealed class OfflinePlayerTracker
     {
         this.maxTrackedPlayers = Math.Clamp(maxTrackedPlayers, 1, 1000000);
         this.idleHours = double.IsFinite(idleHours) && idleHours > 0 ? idleHours : 8760;
+    }
+
+    internal void Reconfigure(OfflineNoSpoilConfig config)
+    {
+        maxTrackedPlayers = Math.Clamp(config.MaxTrackedPlayers, 1, 1000000);
+        idleHours = double.IsFinite(config.PlayerStateIdleHours) && config.PlayerStateIdleHours > 0
+            ? config.PlayerStateIdleHours
+            : 8760;
     }
 
     internal int Count => states.Count;
