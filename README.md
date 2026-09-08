@@ -5,7 +5,7 @@
 ## 基本信息
 
 - 模组 ID：`offlinenospoil`
-- 当前版本：`1.6.1-pre.1`
+- 当前版本：`1.6.1-pre.2`
 - 游戏版本：Vintage Story `1.22.0` 及以上
 - 运行端：服务端保护逻辑 + 客户端状态显示
 - 客户端是否必须安装：是（与服务端相同版本）
@@ -78,6 +78,12 @@ Offline No Spoil
 
 空手点击、无效餐具或未实际转移食物不会改变最后使用者。陶罐不维护持续打开状态，附近没有权限关系的玩家不会改变腐烂速度。陶罐腐烂信息会显示最后使用者名称；空手右键只刷新信息，不会被记录为使用。原版未密封、密封和配方倍率会继续生效，最终速度为原版陶罐倍率与 Offline No Spoil 倍率的乘积。
 
+### FoodShelves 兼容
+
+安装 FoodShelves 3.x 时，`EnableFoodShelvesCompatibility: true` 会自动保护 `foodshelves:*` 的架子、篮子、罐架、展示柜和冷藏容器，无需把它们加入 `ContainerBlockCodePatterns`，也不需要额外兼容模组。适配通过运行时类型检测启用，FoodShelves 不是硬依赖；未安装时不会执行相关逻辑。
+
+FoodShelves 使用直接右键取放而不是标准库存界面。模组会在交互前结算已有食物，只有库存、手持物品或内含物实际改变后才记录最后成功使用者，因此无效点击不会改变 `LastOpener` 策略。冷柜和墙柜的食品舱门打开期间按正常速度腐烂，关门后恢复相应离线策略；门状态随方块实体存档恢复。FoodShelves 自身的冷藏、地窖和全局倍率仍与 Offline No Spoil 倍率相乘。
+
 ### 倍率
 
 - `0`：完全跳过受保护时段的腐败。
@@ -89,7 +95,7 @@ Offline No Spoil
 ## 安装
 
 1. 停止服务器并备份世界。
-2. 将 `artifacts/offlinenospoil-1.6.1-pre.1.zip` 放入服务器的 `VintagestoryData/Mods` 目录，不需要解压。
+2. 将 `artifacts/offlinenospoil-1.6.1-pre.2.zip` 放入服务器的 `VintagestoryData/Mods` 目录，不需要解压。
 3. 将同一个压缩包也放入客户端的 `VintagestoryData/Mods` 目录；客户端必须与服务端使用相同版本。
 4. 启动服务器，确认日志出现 `[OfflineNoSpoil] Loaded.`。
 5. 首次启动会生成 `VintagestoryData/ModConfig/offlinenospoil.json`。
@@ -113,6 +119,7 @@ Offline No Spoil
 | `ProtectPublicClaimContainers` | `true` | 保护公共领地容器；具体规则由 fallback 模式决定。 |
 | `ProtectOverlappingClaimContainers` | `true` | 保护重叠领地容器；具体规则由 fallback 模式决定。 |
 | `ProtectUnknownClaimContainers` | `true` | 保护权限无法确认的容器；具体规则由 fallback 模式决定。 |
+| `EnableFoodShelvesCompatibility` | `true` | 自动适配 FoodShelves 3.x 的直接取放、最后使用者和食品舱门状态；无需额外白名单。 |
 | `ShowOfflineNoSpoilInfo` | `true` | 在客户端物品提示中显示 Offline No Spoil 腐烂状态块。 |
 | `PlayerInventorySpoilMultiplier` | `0` | 玩家离线时的库存腐败倍率；`0` 完全跳过、`0.5` 只跳过一半、`1` 正常腐败。 |
 | `ContainerSpoilMultiplier` | `0` | 全部授权使用者离线且无人打开时的容器腐败倍率。 |
@@ -145,7 +152,7 @@ Offline No Spoil
 | `PlayerStateIdleHours` | `8760` | 闲置玩家状态的回收阈值（游戏小时）。 |
 | `MaxStateBytes` | `16777216` | 世界存档中模组状态的目标字节上限；策略会先被确定性裁剪。 |
 | `PlayerInventoryClasses` | `hotbar`, `backpack` | 需要保护的玩家库存类型。 |
-| `ContainerBlockCodePatterns` | 见配置文件 | 允许保护的容器方块代码通配符。 |
+| `ContainerBlockCodePatterns` | 见配置文件 | 允许保护的容器方块代码通配符；启用专用兼容时 `foodshelves:*` 无需写入。 |
 
 数值会在加载时被校验并限制到安全范围。槽位预算与嵌套工作量预算共同约束每个 tick；单个根槽位需要的工作量超过当前 tick 预算时，会正常腐烂并写一次警告。建议先保留默认预算，只根据实际容器类型调整 `ContainerBlockCodePatterns`。
 
@@ -190,7 +197,7 @@ dotnet run --project OfflineNoSpoil.Tests/OfflineNoSpoil.Tests.csproj -c Release
 ./package.ps1
 ```
 
-生成的发布包位于 `artifacts/offlinenospoil-1.6.1-pre.1.zip`。
+生成的发布包位于 `artifacts/offlinenospoil-1.6.1-pre.2.zip`。
 
 ## 许可证
 

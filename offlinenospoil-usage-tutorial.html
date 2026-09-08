@@ -23,7 +23,7 @@
     <p>容器必须同时满足以下条件，模组才会接管它的腐败倍率：</p>
     <ol>
       <li><code>Enabled</code> 与 <code>ProtectPlacedContainers</code> 都是 <code>true</code>。</li>
-      <li>方块代码命中 <code>ContainerBlockCodePatterns</code> 中的任一通配符。</li>
+      <li>方块代码命中 <code>ContainerBlockCodePatterns</code> 中的任一通配符，或由启用的 FoodShelves 专用兼容识别。</li>
       <li>容器没有触发槽位、工作量、策略或权限读取的安全回退。任务只是排队或延后时，实时腐败倍率仍会继续按当前状态生效。</li>
     </ol>
     <p>不满足上述条件时，游戏按原版或其他模组的正常腐败规则运行。模组不会改动风干、腌制、成熟、融化、硬化和机器加工等非腐败转换。</p>
@@ -74,7 +74,10 @@
     </ul>
     <p>在 <code>WhenUnattended</code> 模式下，上述最后打开者条件不适用；容器关闭且无人查看时直接进入保护，打开期间仍按正常腐烂。</p>
 
-    <h3>2.6 策略生命周期、区块卸载与重启</h3>
+    <h3>2.6 FoodShelves 3.x</h3>
+    <p>默认启用的 <code>EnableFoodShelvesCompatibility</code> 会在检测到 FoodShelves 后安装软兼容，无需额外模组或 <code>foodshelves:*</code> 白名单。直接右键取放前先结算旧内容，只有库存、手持物品或内含物确实改变才记录最后成功使用者。食品舱门打开期间按正常速度腐烂，关门后恢复离线策略；FoodShelves 自身倍率继续叠加。若兼容类型或方法签名无法识别，服务器会警告并安全回退。</p>
+
+    <h3>2.7 策略生命周期、区块卸载与重启</h3>
     <p>已加载容器会绑定其访问策略，因此该策略不会在使用中被回收。容器卸载且没有其他已加载容器绑定后，策略会在 <code>AccessPolicyIdleHours</code> 到期后回收，释放策略和主体引用容量。私人领地会在下次加载时重新读取权限；兜底容器仍保留最后打开者。</p>
     <p>每条策略都有持久化代次。策略被闲置回收、因存档空间被裁剪或未能保存后，再次建立时，容器会从当前游戏时间建立新的保护基线，不会把旧策略的累计时钟与新策略混用。这样不会丢失兜底容器的最后打开者，但被省略策略期间的历史时间不会被猜测或追溯补偿。</p>
 
@@ -117,6 +120,7 @@
   "ProtectPublicClaimContainers": true,
   "ProtectOverlappingClaimContainers": true,
   "ProtectUnknownClaimContainers": true,
+  "EnableFoodShelvesCompatibility": true,
   "ShowOfflineNoSpoilInfo": true,
   "PlayerInventorySpoilMultiplier": 0.0,
   "ContainerSpoilMultiplier": 0.0,
@@ -158,6 +162,7 @@
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>ProtectPlayerInventory</code></td><td style="padding: 6px 8px; vertical-align: top;">是否处理快捷栏和背包；实际离线腐败倍率由 <code>PlayerInventorySpoilMultiplier</code> 控制。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>PlayerInventorySpoilMultiplier</code></td><td style="padding: 6px 8px; vertical-align: top;">玩家离线时的库存腐败倍率；<code>0</code> 完全跳过、<code>0.5</code> 只跳过一半、<code>1</code> 正常腐败。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>ShowOfflineNoSpoilInfo</code></td><td style="padding: 6px 8px; vertical-align: top;">是否在易腐物品提示中显示 Offline No Spoil 状态块。</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>EnableFoodShelvesCompatibility</code></td><td style="padding: 6px 8px; vertical-align: top;">自动适配 FoodShelves 3.x 的直接取放、最后成功使用者和食品舱门状态；无需额外兼容模组或 <code>foodshelves:*</code> 白名单。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerPerishHours</code></td><td style="padding: 6px 8px; vertical-align: top;">限制单次离线玩家库存实际承受的腐败时间；<code>null</code> 不限制。例如 <code>168</code> 表示最多承受 7 个游戏日的腐败。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxContainerPerishHours</code></td><td style="padding: 6px 8px; vertical-align: top;">限制单次受保护容器实际承受的腐败时间；<code>null</code> 不限制。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>FallbackContainerProtectionMode</code></td><td style="padding: 6px 8px; vertical-align: top;"><code>LastOpener</code> 保留最后打开者规则；<code>WhenUnattended</code> 只要无人打开就保护启用的兜底容器。</td></tr>
@@ -251,7 +256,7 @@
     <table style="border-collapse: collapse; width: 100%;" border="1">
       <thead><tr><th style="padding: 6px 8px; text-align: left;">检查项</th><th style="padding: 6px 8px; text-align: left;">说明</th></tr></thead>
       <tbody>
-        <tr><td style="padding: 6px 8px; vertical-align: top;">容器方块代码</td><td style="padding: 6px 8px; vertical-align: top;">确认它命中 <code>ContainerBlockCodePatterns</code>；模组容器需要手动加入相应规则。</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;">容器方块代码</td><td style="padding: 6px 8px; vertical-align: top;">确认它命中 <code>ContainerBlockCodePatterns</code>；FoodShelves 3.x 可改为确认 <code>EnableFoodShelvesCompatibility</code> 已启用。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;">总开关</td><td style="padding: 6px 8px; vertical-align: top;">确认 <code>Enabled</code> 和 <code>ProtectPlacedContainers</code> 都为 <code>true</code>，且服务器已重启。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;">私人领地</td><td style="padding: 6px 8px; vertical-align: top;">只要任意领地主、所属组成员或 <code>Use</code> 授权者在线，容器就应正常腐烂。</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;">兜底容器</td><td style="padding: 6px 8px; vertical-align: top;">确认对应兜底开关开启，容器曾被打开，并且当前最后打开者已经离线。</td></tr>

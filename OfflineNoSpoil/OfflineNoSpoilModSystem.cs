@@ -35,6 +35,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     private readonly HashSet<string> stalePlayerContinuationSet = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<OfflineNoSpoilContainerBehavior>> containersByAccessPolicy = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<OfflineNoSpoilContainerBehavior>> containersByViewer = new(StringComparer.Ordinal);
+    private readonly HashSet<OfflineNoSpoilContainerBehavior> loadedContainers = new();
     private readonly Dictionary<int, int> onlineMembersByGroup = new();
     private readonly Queue<AccessPolicyUpdateJob> accessPolicyJobs = new();
     private readonly HashSet<string> accessPolicyJobKeys = new(StringComparer.Ordinal);
@@ -122,6 +123,18 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         reconciler = new PerishReconciler(api, Config);
         harmony = new Harmony(HarmonyId);
         OfflineNoSpoilCrockPatch.Install(harmony);
+        if (api.ModLoader.IsModEnabled("foodshelves"))
+        {
+            try
+            {
+                int patchedMethods = OfflineNoSpoilFoodShelvesCompatibility.Install(harmony);
+                api.Logger.Notification($"[OfflineNoSpoil] FoodShelves compatibility installed ({patchedMethods} interaction methods). Enabled={Config.EnableFoodShelvesCompatibility}.");
+            }
+            catch (Exception exception)
+            {
+                api.Logger.Warning($"[OfflineNoSpoil] FoodShelves compatibility could not be installed; FoodShelves containers will use normal perish rates unless handled by standard inventory events. {exception.Message}");
+            }
+        }
 
         api.Event.SaveGameLoaded += OnSaveGameLoaded;
         api.Event.GameWorldSave += OnGameWorldSave;
@@ -172,6 +185,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         stalePlayerContinuationSet.Clear();
         containersByAccessPolicy.Clear();
         containersByViewer.Clear();
+        loadedContainers.Clear();
         onlineMembersByGroup.Clear();
         onlineGroupsByPlayer.Clear();
         accessPolicyJobs.Clear();
@@ -209,7 +223,8 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         AccessPolicySnapshot snapshot,
         bool protectionAvailable = true,
         bool isCrock = false,
-        string? lastUserName = null)
+        string? lastUserName = null,
+        bool currentlyProtected = false)
     {
         tooltipServerChannel?.SendPacket(new OfflineNoSpoilTooltipPacket
         {
@@ -221,7 +236,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             X = position.X, Y = position.Y, Z = position.Z,
             InventoryId = inventoryId ?? string.Empty,
             ProtectionAvailable = protectionAvailable,
-            ClosedProtected = Config.Enabled && Config.ProtectPlacedContainers && snapshot.IsProtected,
+            ClosedProtected = Config.Enabled && Config.ProtectPlacedContainers && currentlyProtected,
             IsCrock = isCrock,
             LastUserName = SanitizePlayerName(lastUserName)
         }, player);
@@ -357,7 +372,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         }
     }
 
-    internal bool ReconcileCrockBeforeUse(OfflineNoSpoilContainerBehavior behavior)
+    internal bool ReconcileContainerBeforeUse(OfflineNoSpoilContainerBehavior behavior)
     {
         if (reconciler is null) return false;
 
@@ -370,13 +385,13 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             {
                 behavior.DisableProtection();
                 WarnContainerOnce(behavior,
-                    $"One crock slot requires more than the configured per-tick work budget of {Config.MaxContainerWorkPerTick}; it will use normal perish rates");
+                    $"One directly accessed container slot requires more than the configured per-tick work budget of {Config.MaxContainerWorkPerTick}; it will use normal perish rates");
                 return false;
             }
         }
 
         behavior.DisableProtection();
-        WarnContainerOnce(behavior, "Crock reconciliation exceeded its bounded slot count; it will use normal perish rates");
+        WarnContainerOnce(behavior, "Direct container reconciliation exceeded its bounded slot count; it will use normal perish rates");
         return false;
     }
 
@@ -404,7 +419,8 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     internal bool IsContainerEligible(string blockCode)
     {
         return Config.Enabled && Config.ProtectPlacedContainers &&
-               GlobMatcher.MatchesAny(blockCode, Config.ContainerBlockCodePatterns);
+               (GlobMatcher.MatchesAny(blockCode, Config.ContainerBlockCodePatterns) ||
+                (Config.EnableFoodShelvesCompatibility && OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode(blockCode)));
     }
 
     private static string SanitizePlayerName(string? playerName)
@@ -418,7 +434,18 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     internal bool IsContainerEligible(Block block)
     {
         return Config.Enabled && Config.ProtectPlacedContainers &&
-               (block is BlockCrock || GlobMatcher.MatchesAny(block.Code.ToString(), Config.ContainerBlockCodePatterns));
+               (block is BlockCrock || GlobMatcher.MatchesAny(block.Code.ToString(), Config.ContainerBlockCodePatterns) ||
+                (Config.EnableFoodShelvesCompatibility && OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode(block.Code.ToString())));
+    }
+
+    internal void RegisterLoadedContainer(OfflineNoSpoilContainerBehavior behavior)
+    {
+        loadedContainers.Add(behavior);
+    }
+
+    internal void UnregisterLoadedContainer(OfflineNoSpoilContainerBehavior behavior)
+    {
+        loadedContainers.Remove(behavior);
     }
 
     internal double GetContainerSkippedHours(double protectedHours)
@@ -555,12 +582,8 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             accessPolicyTracker.Reconfigure(reloaded);
             reconciler = new PerishReconciler(serverApi, reloaded);
 
-            OfflineNoSpoilContainerBehavior[] loadedContainers = containersByAccessPolicy.Values
-                .SelectMany(values => values)
-                .Concat(containersByViewer.Values.SelectMany(values => values))
-                .Distinct()
-                .ToArray();
-            foreach (OfflineNoSpoilContainerBehavior behavior in loadedContainers)
+            OfflineNoSpoilContainerBehavior[] loadedContainerSnapshot = loadedContainers.ToArray();
+            foreach (OfflineNoSpoilContainerBehavior behavior in loadedContainerSnapshot)
                 behavior.RefreshConfiguration();
 
             Dictionary<string, IServerPlayer> onlinePlayers = serverApi.World.AllOnlinePlayers

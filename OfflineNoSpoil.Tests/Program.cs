@@ -29,6 +29,8 @@ var tests = new (string Name, Action Run)[]
     ("crock interaction validation", TestCrockInteractionValidation),
     ("crock state persistence", TestCrockStatePersistence),
     ("crock patch compatibility", TestCrockPatchCompatibility),
+    ("FoodShelves compatibility discovery", TestFoodShelvesCompatibilityDiscovery),
+    ("FoodShelves external-open persistence", TestFoodShelvesExternalOpenPersistence),
     ("container tooltip last user", TestContainerTooltipLastUser),
     ("perish factor", TestPerishFactor),
     ("player spoilage cap", TestPlayerSpoilageCap),
@@ -606,6 +608,50 @@ static void TestCrockPatchCompatibility()
     }
 }
 
+static void TestFoodShelvesCompatibilityDiscovery()
+{
+    Assert(OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode("foodshelves:breadshelf-normal-north"));
+    Assert(OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode("FoodShelves:CoolingCabinet-normal-east"));
+    Assert(!OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode("game:shelf-oak-north"));
+
+    Type fixture = typeof(FoodShelvesDiscoveryFixture);
+    var methods = OfflineNoSpoilFoodShelvesCompatibility.FindInteractionMethods(fixture).ToArray();
+    Assert(methods.Length == 3);
+    Assert(methods.Any(method => method.DeclaringType == typeof(FoodShelvesDiscoveryFixture)));
+    Assert(methods.Any(method => method.DeclaringType == typeof(FoodShelvesDiscoveryMiddleFixture)));
+    Assert(methods.Any(method => method.DeclaringType == typeof(FoodShelvesDiscoveryLeafFixture)));
+
+    const string harmonyId = "vscnstudio.offlinenospoil.tests.foodshelvespatch";
+    var harmony = new Harmony(harmonyId);
+    try
+    {
+        Assert(OfflineNoSpoilFoodShelvesCompatibility.Install(harmony, fixture) == 3);
+        foreach (var method in methods)
+            Assert(Harmony.GetPatchInfo(method)?.Owners.Contains(harmonyId) == true);
+        var initialize = AccessTools.DeclaredMethod(fixture, nameof(BlockEntity.Initialize), new[] { typeof(ICoreAPI) });
+        Assert(initialize is not null && Harmony.GetPatchInfo(initialize!)?.Owners.Contains(harmonyId) == true);
+    }
+    finally
+    {
+        harmony.UnpatchAll(harmonyId);
+    }
+}
+
+static void TestFoodShelvesExternalOpenPersistence()
+{
+    var source = new TreeAttribute();
+    source.SetBool("offlineNoSpoilExternalOpen", true);
+    var behavior = new OfflineNoSpoilContainerBehavior(new FoodShelvesDiscoveryLeafFixture());
+    behavior.FromTreeAttributes(source, null!);
+
+    var restored = new TreeAttribute();
+    behavior.ToTreeAttributes(restored);
+    Assert(restored.GetBool("offlineNoSpoilExternalOpen", false));
+
+    var defaults = new OfflineNoSpoilConfig();
+    Assert(defaults.EnableFoodShelvesCompatibility);
+}
+
 static void TestContainerTooltipLastUser()
 {
     Assert(OfflineNoSpoilTooltipRuntime.SelectLastUserName("Alice", "not recorded") == "Alice");
@@ -702,4 +748,34 @@ static void AssertNear(double expected, double actual)
 {
     if (Math.Abs(expected - actual) > 0.00001)
         throw new InvalidOperationException($"Expected {expected}, got {actual}.");
+}
+
+internal abstract class FoodShelvesDiscoveryFixture : BlockEntityContainer
+{
+    private readonly InventoryGeneric inventory = new(1, "foodshelves-fixture-0", null);
+
+    public override InventoryBase Inventory => inventory;
+    public override string InventoryClassName => "foodshelves-fixture";
+
+    public override void Initialize(ICoreAPI api)
+    {
+    }
+
+    public virtual bool OnInteract(IPlayer byPlayer, BlockSelection blockSel, string? overrideAttrCheck = null) => false;
+}
+
+internal abstract class FoodShelvesDiscoveryMiddleFixture : FoodShelvesDiscoveryFixture
+{
+    public override bool OnInteract(IPlayer byPlayer, BlockSelection blockSel, string? overrideAttrCheck = null) =>
+        base.OnInteract(byPlayer, blockSel, overrideAttrCheck);
+}
+
+internal sealed class FoodShelvesDiscoveryLeafFixture : FoodShelvesDiscoveryMiddleFixture
+{
+    public override bool OnInteract(IPlayer byPlayer, BlockSelection blockSel, string? overrideAttrCheck = null) =>
+        base.OnInteract(byPlayer, blockSel, overrideAttrCheck);
+}
+
+internal sealed class FoodShelvesDiscoveryInheritedFixture : FoodShelvesDiscoveryFixture
+{
 }

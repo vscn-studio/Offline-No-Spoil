@@ -19,7 +19,7 @@
     <p>The mod handles a container only when all of the following are true:</p>
     <ol>
       <li><code>Enabled</code> and <code>ProtectPlacedContainers</code> are both <code>true</code>.</li>
-      <li>The block code matches at least one entry in <code>ContainerBlockCodePatterns</code>.</li>
+      <li>The block code matches at least one entry in <code>ContainerBlockCodePatterns</code>, or an enabled FoodShelves integration recognizes it.</li>
       <li>The container does not trigger a slot, work, policy, or claim-lookup safety fallback. While work is merely queued or deferred, its live spoilage multiplier still follows the current state.</li>
     </ol>
     <p>Otherwise the game uses normal spoilage rules from Vanilla or other mods. Offline No Spoil changes only spoilage; drying, curing, ripening, melting, hardening, and machine processing are unaffected.</p>
@@ -68,7 +68,10 @@ Actual cap: 7d</code></pre>
     </ul>
     <p>In <code>WhenUnattended</code> mode, the last-opener conditions do not apply. A closed container is protected whenever nobody is viewing it, while opening it still uses normal spoilage.</p>
 
-    <h3>2.6 Policy lifecycle, chunk unloading, and restart</h3>
+    <h3>2.6 FoodShelves 3.x</h3>
+    <p><code>EnableFoodShelvesCompatibility</code> installs a soft integration when FoodShelves is detected; no companion mod or <code>foodshelves:*</code> pattern is required. Existing contents are reconciled before a direct interaction, and the last successful user changes only when the inventory, held stack, or nested contents actually changes. An open food door uses normal spoilage until closed, while FoodShelves' own multipliers continue to compose. Unknown types or signatures produce a warning and safely fall back.</p>
+
+    <h3>2.7 Policy lifecycle, chunk unloading, and restart</h3>
     <p>A loaded container binds its access policy, so that policy cannot be reclaimed while it is in use. Once every bound container unloads, an unused policy is reclaimed after <code>AccessPolicyIdleHours</code>, releasing policy and principal-reference capacity. A private claim is read again when its container next loads; a fallback container keeps its last opener.</p>
     <p>Each policy has a persisted generation. If a policy was reclaimed, trimmed for save-space, or omitted after a save failure, a later policy uses a new baseline. The mod never mixes an old accumulated clock with a new policy. The fallback subject remains on the container, but time omitted with the old policy is not guessed or retroactively compensated.</p>
 
@@ -109,6 +112,7 @@ Actual cap: 7d</code></pre>
   "ProtectPublicClaimContainers": true,
   "ProtectOverlappingClaimContainers": true,
   "ProtectUnknownClaimContainers": true,
+  "EnableFoodShelvesCompatibility": true,
   "ShowOfflineNoSpoilInfo": true,
   "PlayerInventorySpoilMultiplier": 0.0,
   "ContainerSpoilMultiplier": 0.0,
@@ -149,6 +153,7 @@ Actual cap: 7d</code></pre>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>ProtectPlayerInventory</code></td><td style="padding: 6px 8px; vertical-align: top;">Whether to process hotbars and backpacks; the offline spoilage multiplier is controlled by <code>PlayerInventorySpoilMultiplier</code>.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>PlayerInventorySpoilMultiplier</code></td><td style="padding: 6px 8px; vertical-align: top;">Player inventory spoilage multiplier while offline: <code>0</code> skips all spoilage, <code>0.5</code> skips half, and <code>1</code> uses normal spoilage.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>ShowOfflineNoSpoilInfo</code></td><td style="padding: 6px 8px; vertical-align: top;">Shows a concise Offline No Spoil status block in perishable-item tooltips.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;"><code>EnableFoodShelvesCompatibility</code></td><td style="padding: 6px 8px; vertical-align: top;">Automatically integrates FoodShelves 3.x direct transfers, last successful users, and food-door state without a companion mod or <code>foodshelves:*</code> pattern.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxPlayerPerishHours</code></td><td style="padding: 6px 8px; vertical-align: top;">Caps actual player-inventory perish time during one offline session; <code>null</code> means unlimited. For example, <code>168</code> allows at most seven in-game days of actual perish.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>MaxContainerPerishHours</code></td><td style="padding: 6px 8px; vertical-align: top;">Caps actual perish time during one protected-container reconciliation; <code>null</code> means unlimited.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;"><code>FallbackContainerProtectionMode</code></td><td style="padding: 6px 8px; vertical-align: top;"><code>LastOpener</code> preserves the last-opener rule; <code>WhenUnattended</code> protects enabled fallback containers whenever nobody is viewing them.</td></tr>
@@ -240,7 +245,7 @@ Actual cap: 7d</code></pre>
     <table style="border-collapse: collapse; width: 100%;" border="1">
       <thead><tr><th style="padding: 6px 8px; text-align: left;">Check</th><th style="padding: 6px 8px; text-align: left;">What to verify</th></tr></thead>
       <tbody>
-        <tr><td style="padding: 6px 8px; vertical-align: top;">Block code</td><td style="padding: 6px 8px; vertical-align: top;">It must match <code>ContainerBlockCodePatterns</code>. Add custom mod containers explicitly.</td></tr>
+        <tr><td style="padding: 6px 8px; vertical-align: top;">Block code</td><td style="padding: 6px 8px; vertical-align: top;">It must match <code>ContainerBlockCodePatterns</code>; for FoodShelves 3.x, verify that <code>EnableFoodShelvesCompatibility</code> is enabled instead.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;">Master switches</td><td style="padding: 6px 8px; vertical-align: top;"><code>Enabled</code> and <code>ProtectPlacedContainers</code> must both be true, followed by a restart.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;">Private claim</td><td style="padding: 6px 8px; vertical-align: top;">Any online owner, owner-group member, or <code>Use</code>-authorized player/group makes it spoil normally.</td></tr>
         <tr><td style="padding: 6px 8px; vertical-align: top;">Fallback container</td><td style="padding: 6px 8px; vertical-align: top;">The relevant fallback switch must be enabled, the container must have been opened before, and its current last opener must be offline.</td></tr>

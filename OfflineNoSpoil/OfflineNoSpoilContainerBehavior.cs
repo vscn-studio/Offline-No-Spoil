@@ -15,6 +15,7 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
     private const string PolicyKey = "offlineNoSpoilAccessPolicy";
     private const string LastOpenerKey = "offlineNoSpoilLastOpenerUid";
     private const string CrockUsedKey = "offlineNoSpoilCrockUsed";
+    private const string ExternalOpenKey = "offlineNoSpoilExternalOpen";
     private const string AppliedProtectedKey = "offlineNoSpoilAppliedProtectedHours";
     private const string VisitorExposureKey = "offlineNoSpoilVisitorExposureHours";
     private const string PolicyEpochKey = "offlineNoSpoilAccessPolicyEpoch";
@@ -57,6 +58,7 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
     private ItemStack? processingStack;
     private float processingFactor = 1f;
     private bool crockUsed;
+    private bool externalOpen;
 
     public OfflineNoSpoilContainerBehavior(BlockEntity blockEntity) : base(blockEntity)
     {
@@ -93,6 +95,7 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
             inventory.OnInventoryClosed += OnInventoryClosed;
         }
         IsActive = true;
+        modSystem.RegisterLoadedContainer(this);
 
         if (!modSystem.IsContainerEligible(Block))
         {
@@ -120,6 +123,7 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         tree.RemoveAttribute(PolicyKey);
         tree.RemoveAttribute(LastOpenerKey);
         tree.RemoveAttribute(CrockUsedKey);
+        tree.RemoveAttribute(ExternalOpenKey);
         tree.RemoveAttribute(AppliedProtectedKey);
         tree.RemoveAttribute(VisitorExposureKey);
         tree.RemoveAttribute(PolicyEpochKey);
@@ -136,6 +140,7 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         if (!string.IsNullOrEmpty(accessPolicyKey)) tree.SetString(PolicyKey, accessPolicyKey);
         if (!string.IsNullOrEmpty(lastOpenerUid)) tree.SetString(LastOpenerKey, lastOpenerUid);
         if (IsCrock && crockUsed) tree.SetBool(CrockUsedKey, true);
+        if (externalOpen) tree.SetBool(ExternalOpenKey, true);
         if (hasBaseline)
         {
             tree.SetDouble(AppliedProtectedKey, appliedProtectedHours);
@@ -163,6 +168,7 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         accessPolicyKey = tree.GetString(PolicyKey, null);
         lastOpenerUid = SanitizePlayerUid(tree.GetString(LastOpenerKey, tree.GetString(LegacyOwnerKey, null)));
         crockUsed = tree.GetBool(CrockUsedKey, false);
+        externalOpen = tree.GetBool(ExternalOpenKey, false);
         hasBaseline = tree.HasAttribute(AppliedProtectedKey) || tree.HasAttribute(LegacyAppliedOfflineKey);
         appliedProtectedHours = Sanitize(tree.GetDouble(AppliedProtectedKey, tree.GetDouble(LegacyAppliedOfflineKey, 0)));
         visitorExposureHours = Sanitize(tree.GetDouble(VisitorExposureKey, 0));
@@ -226,7 +232,16 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         if (!IsCrock || !IsActive || modSystem is null || protectionDisabled) return;
         if (!EnsureCurrentPolicy(out _, out _)) return;
         pending = true;
-        modSystem.ReconcileCrockBeforeUse(this);
+        modSystem.ReconcileContainerBeforeUse(this);
+    }
+
+    internal void PrepareDirectContainerUse()
+    {
+        if (IsCrock || !IsActive || modSystem is null || !modSystem.IsContainerEligible(Block)) return;
+        if (protectionDisabled) RefreshConfiguration();
+        if (protectionDisabled || !EnsureCurrentPolicy(out _, out _)) return;
+        pending = true;
+        modSystem.ReconcileContainerBeforeUse(this);
     }
 
     internal void RecordCrockUse(IPlayer player)
@@ -252,6 +267,48 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         SendTooltip(player, snapshot, resolved);
     }
 
+    internal void RecordDirectContainerUse(IPlayer player)
+    {
+        if (IsCrock || !IsActive || modSystem is null || string.IsNullOrEmpty(player.PlayerUID) ||
+            !modSystem.IsContainerEligible(Block)) return;
+
+        bool identityChanged = !string.Equals(lastOpenerUid, player.PlayerUID, StringComparison.Ordinal);
+        lastOpenerUid = player.PlayerUID;
+        if (protectionDisabled) RefreshConfiguration();
+        if (protectionDisabled)
+        {
+            if (identityChanged) Blockentity.MarkDirty(false);
+            SendCurrentTooltip(player);
+            return;
+        }
+
+        bool resolved = EnsureCurrentPolicy(out AccessPolicySnapshot snapshot, out bool policyChanged);
+        if (resolved && !policyChanged) ResetBaseline(snapshot);
+        if (identityChanged && !policyChanged) Blockentity.MarkDirty(false);
+        SendTooltip(player, snapshot, resolved);
+    }
+
+    internal void SetExternalOpenState(bool isOpen)
+    {
+        if (IsCrock || !IsActive || modSystem is null || externalOpen == isOpen) return;
+
+        AccessPolicySnapshot snapshot = default;
+        bool hasSnapshot = !protectionDisabled && TryGetSnapshot(out snapshot);
+        if (hasSnapshot && HasActiveExposure) AccumulateViewerExposure(snapshot);
+
+        externalOpen = isOpen;
+        if (isOpen)
+        {
+            if (hasSnapshot && !HasOnlineViewer) viewerStartProtectedHours = snapshot.TotalProtectedHours;
+        }
+        else
+        {
+            if (hasSnapshot && HasOnlineViewer) viewerStartProtectedHours = snapshot.TotalProtectedHours;
+            RequestReconcile();
+        }
+        Blockentity.MarkDirty(false);
+    }
+
     internal void SendCurrentTooltip(IPlayer player)
     {
         if (modSystem is null || player is not IServerPlayer) return;
@@ -262,7 +319,7 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
 
     internal void MoveTransitionHandlerLast()
     {
-        if (!IsCrock || inventory is null) return;
+        if (inventory is null) return;
         inventory.OnAcquireTransitionSpeed -= OnAcquireTransitionSpeed;
         inventory.OnAcquireTransitionSpeed += OnAcquireTransitionSpeed;
     }
@@ -474,12 +531,15 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
                 SendTooltip(failedServerPlayer, default, false);
             return;
         }
+        bool wasExposed = HasActiveExposure;
+        if (activeViewers.Add(player.PlayerUID))
+        {
+            modSystem.RegisterViewer(player.PlayerUID, this);
+            if (!wasExposed)
+                viewerStartProtectedHours = snapshot.TotalProtectedHours;
+            RequestReconcile();
+        }
         if (player is IServerPlayer serverPlayer) SendTooltip(serverPlayer, snapshot, true);
-        if (!activeViewers.Add(player.PlayerUID)) return;
-        modSystem.RegisterViewer(player.PlayerUID, this);
-        if (activeViewers.Count == 1)
-            viewerStartProtectedHours = snapshot.TotalProtectedHours;
-        RequestReconcile();
     }
 
     private void OnInventoryClosed(IPlayer player)
@@ -500,14 +560,14 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         if (TryGetSnapshot(out AccessPolicySnapshot snapshot)) AccumulateViewerExposure(snapshot);
         activeViewers.Remove(playerUid);
         modSystem?.UnregisterViewer(playerUid, this);
-        if (activeViewers.Count > 0 && TryGetSnapshot(out snapshot))
+        if (HasActiveExposure && TryGetSnapshot(out snapshot))
             viewerStartProtectedHours = snapshot.TotalProtectedHours;
         RequestReconcile();
     }
 
     private void AccumulateViewerExposure(AccessPolicySnapshot snapshot)
     {
-        if (activeViewers.Count == 0) return;
+        if (!HasActiveExposure) return;
         visitorExposureHours = Sanitize(
             visitorExposureHours + Math.Max(0, snapshot.TotalProtectedHours - viewerStartProtectedHours));
         viewerStartProtectedHours = snapshot.TotalProtectedHours;
@@ -644,6 +704,7 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         {
             if (!string.IsNullOrEmpty(accessPolicyKey)) modSystem.UnregisterAccessPolicy(accessPolicyKey, this);
             foreach (string viewer in activeViewers) modSystem.UnregisterViewer(viewer, this);
+            modSystem.UnregisterLoadedContainer(this);
         }
 
         activeViewers.Clear();
@@ -716,8 +777,12 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
     private float GetLivePerishMultiplier(AccessPolicySnapshot snapshot)
     {
         if (!snapshot.IsProtected || modSystem is null) return 1f;
-        return activeViewers.Any(modSystem.IsPlayerOnline) ? 1f : modSystem.Config.ContainerSpoilMultiplier;
+        return externalOpen || HasOnlineViewer ? 1f : modSystem.Config.ContainerSpoilMultiplier;
     }
+
+    private bool HasOnlineViewer => modSystem is not null && activeViewers.Any(modSystem.IsPlayerOnline);
+
+    private bool HasActiveExposure => externalOpen || activeViewers.Count > 0;
 
     private void SendTooltip(IPlayer player, AccessPolicySnapshot snapshot, bool protectionAvailable)
     {
@@ -729,7 +794,8 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
             snapshot,
             protectionAvailable,
             IsCrock,
-            modSystem.ResolvePlayerName(lastOpenerUid));
+            modSystem.ResolvePlayerName(lastOpenerUid),
+            snapshot.IsProtected && !externalOpen && !HasOnlineViewer);
     }
 
     private bool IsCrock => Blockentity is BlockEntityCrock;
