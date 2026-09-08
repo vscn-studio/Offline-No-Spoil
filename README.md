@@ -5,7 +5,7 @@
 ## 基本信息
 
 - 模组 ID：`offlinenospoil`
-- 当前版本：`1.5.0`
+- 当前版本：`1.6.0`
 - 游戏版本：Vintage Story `1.22.0` 及以上
 - 运行端：服务端保护逻辑 + 客户端状态显示
 - 客户端是否必须安装：是（与服务端相同版本）
@@ -81,7 +81,7 @@ Offline No Spoil
 ## 安装
 
 1. 停止服务器并备份世界。
-2. 将 `artifacts/offlinenospoil-1.5.0.zip` 放入服务器的 `VintagestoryData/Mods` 目录，不需要解压。
+2. 将 `artifacts/offlinenospoil-1.6.0.zip` 放入服务器的 `VintagestoryData/Mods` 目录，不需要解压。
 3. 将同一个压缩包也放入客户端的 `VintagestoryData/Mods` 目录；客户端必须与服务端使用相同版本。
 4. 启动服务器，确认日志出现 `[OfflineNoSpoil] Loaded.`。
 5. 首次启动会生成 `VintagestoryData/ModConfig/offlinenospoil.json`。
@@ -182,7 +182,7 @@ dotnet run --project OfflineNoSpoil.Tests/OfflineNoSpoil.Tests.csproj -c Release
 ./package.ps1
 ```
 
-生成的发布包位于 `artifacts/offlinenospoil-1.5.0.zip`。
+生成的发布包位于 `artifacts/offlinenospoil-1.6.0.zip`。
 
 ## 许可证
 

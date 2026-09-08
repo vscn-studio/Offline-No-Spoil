@@ -1,9 +1,10 @@
 {
-  "tooltip-header": "<font color=\"#67c8df\"><strong>Offline No Spoil</strong></font>",
   "tooltip-status-normal": "<font color=\"#f0b35a\">Status: normal spoilage</font>",
   "tooltip-player-rate": "<font color=\"#72d391\">Offline spoilage rate: {0}</font>",
   "tooltip-container-unused": "<font color=\"#72d391\">When unused, spoilage: {0}</font>",
   "tooltip-container-open": "<font color=\"#f0b35a\">When open, spoilage: normal</font>",
+  "tooltip-container-active": "<font color=\"#72d391\">Current state: protected while unattended</font>",
+  "tooltip-container-inactive": "<font color=\"#f0b35a\">Current state: normal spoilage</font>",
   "tooltip-cap": "<font color=\"#a9b9c4\">Actual cap: {0}</font>",
   "tooltip-paused": "paused",
   "tooltip-normal": "normal",

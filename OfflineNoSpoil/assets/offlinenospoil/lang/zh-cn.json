@@ -1,9 +1,10 @@
 {
-  "tooltip-header": "<font color=\"#67c8df\"><strong>Offline No Spoil</strong></font>",
   "tooltip-status-normal": "<font color=\"#f0b35a\">状态：正常腐烂</font>",
   "tooltip-player-rate": "<font color=\"#72d391\">离线腐烂速度：{0}</font>",
   "tooltip-container-unused": "<font color=\"#72d391\">无人使用时腐烂速度：{0}</font>",
   "tooltip-container-open": "<font color=\"#f0b35a\">打开时腐烂速度：正常</font>",
+  "tooltip-container-active": "<font color=\"#72d391\">当前状态：无人使用保护中</font>",
+  "tooltip-container-inactive": "<font color=\"#f0b35a\">当前状态：正常腐烂</font>",
   "tooltip-cap": "<font color=\"#a9b9c4\">实际上限：{0}</font>",
   "tooltip-paused": "暂停",
   "tooltip-normal": "正常",

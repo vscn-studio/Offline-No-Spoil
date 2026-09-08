@@ -112,7 +112,7 @@ internal static class OfflineNoSpoilTooltipRuntime
 
     private static string BuildPlayerLine(OfflineNoSpoilTooltipPacket state)
     {
-        var lines = new List<string> { Lang.Get("offlinenospoil:tooltip-header") };
+        var lines = new List<string>();
         if (!state.PlayerProtected)
         {
             lines.Add(Lang.Get("offlinenospoil:tooltip-status-normal"));
@@ -128,19 +128,19 @@ internal static class OfflineNoSpoilTooltipRuntime
 
     private static string BuildContainerLine(OfflineNoSpoilTooltipPacket state)
     {
-        var lines = new List<string> { Lang.Get("offlinenospoil:tooltip-header") };
+        var lines = new List<string>();
         if (!state.ProtectionAvailable)
         {
             lines.Add(Lang.Get("offlinenospoil:tooltip-status-normal"));
             return string.Join("\n", lines);
         }
 
-        string closed = state.ClosedProtected
-            ? FormatRate(state.ContainerMultiplier)
-            : Lang.Get("offlinenospoil:tooltip-normal");
-        lines.Add(Lang.Get("offlinenospoil:tooltip-container-unused", closed));
+        lines.Add(Lang.Get("offlinenospoil:tooltip-container-unused", FormatRate(state.ContainerMultiplier)));
         lines.Add(Lang.Get("offlinenospoil:tooltip-container-open"));
-        if (state.ClosedProtected && state.ContainerCapEnabled)
+        lines.Add(state.ClosedProtected
+            ? Lang.Get("offlinenospoil:tooltip-container-active")
+            : Lang.Get("offlinenospoil:tooltip-container-inactive"));
+        if (state.ContainerCapEnabled)
             lines.Add(Lang.Get("offlinenospoil:tooltip-cap", FormatHours(state.ContainerCapHours)));
         return string.Join("\n", lines);
     }
