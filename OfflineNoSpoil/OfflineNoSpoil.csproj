@@ -7,7 +7,7 @@
     <OutputPath>bin\$(Configuration)\Mods\mod</OutputPath>
     <AssemblyName>VSCNStudio.OfflineNoSpoil</AssemblyName>
     <RootNamespace>VSCNStudio.OfflineNoSpoil</RootNamespace>
-    <Version>1.6.0</Version>
+    <Version>1.6.1-pre.1</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -25,6 +25,10 @@
     </Reference>
     <Reference Include="protobuf-net">
       <HintPath>$(VINTAGE_STORY)/Lib/protobuf-net.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(VINTAGE_STORY)/Lib/0Harmony.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

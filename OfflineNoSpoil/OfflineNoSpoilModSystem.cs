@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using HarmonyLib;
 using Newtonsoft.Json;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -14,6 +15,8 @@ namespace VSCNStudio.OfflineNoSpoil;
 public sealed class OfflineNoSpoilModSystem : ModSystem
 {
     internal const string BehaviorName = "OfflineNoSpoil";
+    internal const string CrockBehaviorName = "OfflineNoSpoil:CrockUse";
+    private const string HarmonyId = "vscnstudio.offlinenospoil.crockuse";
     private const string ConfigFile = "offlinenospoil.json";
     private const string StateDataKey = "offlinenospoil-player-state-v1";
     private const int HardMaxStateBytes = 128 * 1024 * 1024;
@@ -47,6 +50,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     private PerishReconciler? reconciler;
     private long tickListenerId;
     private int groupRefreshTicks;
+    private Harmony? harmony;
     private readonly Dictionary<string, int[]> onlineGroupsByPlayer = new(StringComparer.Ordinal);
 
     internal OfflineNoSpoilConfig Config { get; private set; } = new();
@@ -60,6 +64,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     {
         base.Start(api);
         api.RegisterBlockEntityBehaviorClass(BehaviorName, typeof(OfflineNoSpoilContainerBehavior));
+        api.RegisterBlockBehaviorClass(CrockBehaviorName, typeof(OfflineNoSpoilCrockBehavior));
         api.RegisterCollectibleBehaviorClass("OfflineNoSpoil:Tooltip", typeof(OfflineNoSpoilTooltipBehavior));
         api.Network.RegisterChannel("offlinenospoil.tooltip")
             .RegisterMessageType<OfflineNoSpoilTooltipPacket>();
@@ -77,11 +82,20 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
                 if (entityType is null || !typeof(BlockEntityContainer).IsAssignableFrom(entityType)) continue;
 
                 BlockEntityBehaviorType[] existing = block.BlockEntityBehaviors ?? Array.Empty<BlockEntityBehaviorType>();
-                if (existing.Any(type => string.Equals(type.Name, BehaviorName, StringComparison.OrdinalIgnoreCase))) continue;
+                if (!existing.Any(type => string.Equals(type.Name, BehaviorName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    block.BlockEntityBehaviors = existing
+                        .Append(new BlockEntityBehaviorType { Name = BehaviorName })
+                        .ToArray();
+                }
 
-                block.BlockEntityBehaviors = existing
-                    .Append(new BlockEntityBehaviorType { Name = BehaviorName })
-                    .ToArray();
+                if (block is BlockCrock &&
+                    block.BlockBehaviors?.Any(behavior => behavior is OfflineNoSpoilCrockBehavior) != true)
+                {
+                    block.BlockBehaviors = (block.BlockBehaviors ?? Array.Empty<BlockBehavior>())
+                        .Append(new OfflineNoSpoilCrockBehavior(block))
+                        .ToArray();
+                }
             }
         }
 
@@ -106,6 +120,8 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         tracker = new OfflinePlayerTracker(Config);
         accessPolicyTracker = new AccessPolicyTracker(Config);
         reconciler = new PerishReconciler(api, Config);
+        harmony = new Harmony(HarmonyId);
+        OfflineNoSpoilCrockPatch.Install(harmony);
 
         api.Event.SaveGameLoaded += OnSaveGameLoaded;
         api.Event.GameWorldSave += OnGameWorldSave;
@@ -136,6 +152,9 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             serverApi.Event.PlayerDisconnect -= OnPlayerDisconnect;
             if (tickListenerId != 0) serverApi.Event.UnregisterGameTickListener(tickListenerId);
         }
+
+        harmony?.UnpatchAll(HarmonyId);
+        harmony = null;
 
         containerJobs.Clear();
         clientApi = null;
@@ -183,7 +202,14 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         }, player);
     }
 
-    internal void SendContainerTooltipState(IServerPlayer player, Vintagestory.API.MathTools.BlockPos position, string inventoryId, AccessPolicySnapshot snapshot, bool protectionAvailable = true)
+    internal void SendContainerTooltipState(
+        IServerPlayer player,
+        Vintagestory.API.MathTools.BlockPos position,
+        string inventoryId,
+        AccessPolicySnapshot snapshot,
+        bool protectionAvailable = true,
+        bool isCrock = false,
+        string? lastUserName = null)
     {
         tooltipServerChannel?.SendPacket(new OfflineNoSpoilTooltipPacket
         {
@@ -195,8 +221,25 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             X = position.X, Y = position.Y, Z = position.Z,
             InventoryId = inventoryId ?? string.Empty,
             ProtectionAvailable = protectionAvailable,
-            ClosedProtected = Config.Enabled && Config.ProtectPlacedContainers && snapshot.IsProtected
+            ClosedProtected = Config.Enabled && Config.ProtectPlacedContainers && snapshot.IsProtected,
+            IsCrock = isCrock,
+            LastUserName = SanitizePlayerName(lastUserName)
         }, player);
+    }
+
+    internal string? ResolvePlayerName(string? playerUid)
+    {
+        if (serverApi is null || string.IsNullOrWhiteSpace(playerUid)) return null;
+        try
+        {
+            string? name = serverApi.World.PlayerByUid(playerUid)?.PlayerName
+                ?? serverApi.PlayerData.GetPlayerDataByUid(playerUid)?.LastKnownPlayername;
+            return string.IsNullOrWhiteSpace(name) || name.Length > 256 ? null : name;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     internal void ClearContainerTooltipState(IServerPlayer player, Vintagestory.API.MathTools.BlockPos position, string inventoryId)
@@ -257,6 +300,86 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         }
     }
 
+    internal bool TryResolveCrockPolicy(
+        Vintagestory.API.MathTools.BlockPos position,
+        string? lastUserUid,
+        bool hasBeenUsed,
+        bool isSealed,
+        out ContainerAccessPolicy? policy,
+        out AccessPolicySnapshot snapshot)
+    {
+        policy = null;
+        snapshot = default;
+        if (serverApi is null || (!hasBeenUsed && !isSealed)) return false;
+
+        try
+        {
+            LandClaim[] claims = serverApi.World.Claims.Get(position) ?? Array.Empty<LandClaim>();
+            bool created = false;
+            ContainerPolicyFailureReason failureReason = ContainerPolicyFailureReason.None;
+            if (claims.Length == 1)
+            {
+                created = ContainerAccessPolicy.TryCreate(
+                    claims[0], Config.MaxClaimPolicyPrincipals, out policy, out failureReason);
+                if (!created && failureReason == ContainerPolicyFailureReason.TooManyPrincipals)
+                {
+                    WarnOnce($"crock-policy:{position}:{failureReason}",
+                        $"Crock claim policy could not be created at {position}: {failureReason}. It will use normal perish rates.");
+                    return false;
+                }
+            }
+
+            if (!created)
+            {
+                if (!ShouldProtectFallbackContainer(claims)) return false;
+                created = hasBeenUsed
+                    ? ContainerAccessPolicy.TryCreateFallback(GetFallbackScopeKey(position), lastUserUid, out policy)
+                    : ContainerAccessPolicy.TryCreateUnattendedFallback(GetFallbackScopeKey(position), out policy);
+            }
+            if (!created || policy is null) return false;
+
+            bool online = HasAuthorizedPlayerOnline(policy);
+            if (!accessPolicyTracker.EnsurePolicy(policy, CurrentHours, online, out AccessPolicyEnsureFailureReason failure))
+            {
+                WarnOnce($"crock-policy:{position}:{failure}",
+                    $"Crock protection policy could not be established at {position}: {failure}. It will use normal perish rates.");
+                return false;
+            }
+            return accessPolicyTracker.TryGetCurrentSnapshot(policy.Key, CurrentHours, out snapshot);
+        }
+        catch (Exception exception)
+        {
+            WarnOnce($"crock-policy:{position}",
+                $"Failed to resolve crock protection at {position}; it will use normal perish rates: {exception.Message}");
+            policy = null;
+            snapshot = default;
+            return false;
+        }
+    }
+
+    internal bool ReconcileCrockBeforeUse(OfflineNoSpoilContainerBehavior behavior)
+    {
+        if (reconciler is null) return false;
+
+        int remainingPasses = behavior.InventorySlotCount + 1;
+        while (remainingPasses-- > 0)
+        {
+            ContainerReconcileResult result = behavior.Reconcile(reconciler, Config.MaxContainerWorkPerTick);
+            if (result.IsComplete) return true;
+            if (result.WorkUsed == 0 && result.SlotsProcessed == 0)
+            {
+                behavior.DisableProtection();
+                WarnContainerOnce(behavior,
+                    $"One crock slot requires more than the configured per-tick work budget of {Config.MaxContainerWorkPerTick}; it will use normal perish rates");
+                return false;
+            }
+        }
+
+        behavior.DisableProtection();
+        WarnContainerOnce(behavior, "Crock reconciliation exceeded its bounded slot count; it will use normal perish rates");
+        return false;
+    }
+
     private void OnTooltipState(OfflineNoSpoilTooltipPacket packet)
     {
         clientApi?.Event.EnqueueMainThreadTask(
@@ -282,6 +405,20 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     {
         return Config.Enabled && Config.ProtectPlacedContainers &&
                GlobMatcher.MatchesAny(blockCode, Config.ContainerBlockCodePatterns);
+    }
+
+    private static string SanitizePlayerName(string? playerName)
+    {
+        if (string.IsNullOrWhiteSpace(playerName) || playerName.Length > 256) return string.Empty;
+        return playerName.Replace("&", "&amp;", StringComparison.Ordinal)
+            .Replace("<", "&lt;", StringComparison.Ordinal)
+            .Replace(">", "&gt;", StringComparison.Ordinal);
+    }
+
+    internal bool IsContainerEligible(Block block)
+    {
+        return Config.Enabled && Config.ProtectPlacedContainers &&
+               (block is BlockCrock || GlobMatcher.MatchesAny(block.Code.ToString(), Config.ContainerBlockCodePatterns));
     }
 
     internal double GetContainerSkippedHours(double protectedHours)
@@ -758,7 +895,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
 
             containerJobs.Dequeue();
             behavior.IsQueued = false;
-            if (!behavior.IsActive) continue;
+            if (!behavior.IsActive || !behavior.IsReconcilePending) continue;
 
             try
             {

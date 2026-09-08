@@ -126,9 +126,13 @@ internal static class OfflineNoSpoilTooltipRuntime
         return string.Join("\n", lines);
     }
 
-    private static string BuildContainerLine(OfflineNoSpoilTooltipPacket state)
+    internal static string BuildContainerLine(OfflineNoSpoilTooltipPacket state)
     {
         var lines = new List<string>();
+        string name = SelectLastUserName(
+            state.LastUserName,
+            Lang.Get("offlinenospoil:tooltip-container-no-user"));
+        lines.Add(Lang.Get("offlinenospoil:tooltip-container-last-user", name));
         if (!state.ProtectionAvailable)
         {
             lines.Add(Lang.Get("offlinenospoil:tooltip-status-normal"));
@@ -136,13 +140,20 @@ internal static class OfflineNoSpoilTooltipRuntime
         }
 
         lines.Add(Lang.Get("offlinenospoil:tooltip-container-unused", FormatRate(state.ContainerMultiplier)));
-        lines.Add(Lang.Get("offlinenospoil:tooltip-container-open"));
+        lines.Add(Lang.Get(state.IsCrock
+            ? "offlinenospoil:tooltip-crock-online"
+            : "offlinenospoil:tooltip-container-open"));
         lines.Add(state.ClosedProtected
             ? Lang.Get("offlinenospoil:tooltip-container-active")
             : Lang.Get("offlinenospoil:tooltip-container-inactive"));
         if (state.ContainerCapEnabled)
             lines.Add(Lang.Get("offlinenospoil:tooltip-cap", FormatHours(state.ContainerCapHours)));
         return string.Join("\n", lines);
+    }
+
+    internal static string SelectLastUserName(string? playerName, string missingName)
+    {
+        return string.IsNullOrWhiteSpace(playerName) ? missingName : playerName;
     }
 
     private static string FormatRate(float multiplier)

@@ -1,4 +1,8 @@
+using HarmonyLib;
+using Newtonsoft.Json.Linq;
 using Vintagestory.API.Common;
+using Vintagestory.API.Datastructures;
+using Vintagestory.GameContent;
 using VSCNStudio.OfflineNoSpoil;
 
 var tests = new (string Name, Action Run)[]
@@ -20,6 +24,12 @@ var tests = new (string Name, Action Run)[]
     ("access policy persistence", TestAccessPolicyPersistence),
     ("fallback access policy persistence", TestFallbackAccessPolicyPersistence),
     ("unattended fallback access policy", TestUnattendedFallbackAccessPolicy),
+    ("crock first-use protection rules", TestCrockFirstUseProtectionRules),
+    ("crock last-user access policy", TestCrockLastUserAccessPolicy),
+    ("crock interaction validation", TestCrockInteractionValidation),
+    ("crock state persistence", TestCrockStatePersistence),
+    ("crock patch compatibility", TestCrockPatchCompatibility),
+    ("container tooltip last user", TestContainerTooltipLastUser),
     ("perish factor", TestPerishFactor),
     ("player spoilage cap", TestPlayerSpoilageCap),
     ("actual perish cap", TestActualPerishCap),
@@ -467,6 +477,148 @@ static void TestUnattendedFallbackAccessPolicy()
     Assert(restored.TryGetPolicy(policy.Key, out ContainerAccessPolicy? restoredPolicy));
     Assert(restoredPolicy!.IsUnattendedFallback);
 }
+
+static void TestCrockFirstUseProtectionRules()
+{
+    Assert(!CrockUseRules.ShouldHaveProtectionPolicy(false, false));
+    Assert(CrockUseRules.ShouldHaveProtectionPolicy(false, true));
+    Assert(CrockUseRules.ShouldHaveProtectionPolicy(true, false));
+    Assert(CrockUseRules.ShouldHaveProtectionPolicy(true, true));
+
+    var config = new OfflineNoSpoilConfig();
+    config.Validate();
+    Assert(config.ContainerBlockCodePatterns.Contains("game:crock-*", StringComparer.OrdinalIgnoreCase));
+}
+
+static void TestCrockLastUserAccessPolicy()
+{
+    const string scope = "10, 20, 30 : 0";
+    var tracker = new AccessPolicyTracker();
+
+    Assert(ContainerAccessPolicy.TryCreateUnattendedFallback(scope, out ContainerAccessPolicy? unusedSealed));
+    Assert(tracker.EnsurePolicy(unusedSealed!, 100, false));
+    Assert(tracker.TryGetSnapshot(unusedSealed!.Key, 110, false, out AccessPolicySnapshot protectedUnused, out _));
+    Assert(protectedUnused.IsProtected);
+    AssertNear(10, protectedUnused.TotalProtectedHours);
+
+    Assert(ContainerAccessPolicy.TryCreateFallback(scope, "last-user", out ContainerAccessPolicy? used));
+    Assert(tracker.EnsurePolicy(used!, 110, true));
+    Assert(tracker.TryGetSnapshot(used!.Key, 120, true, out AccessPolicySnapshot online, out _));
+    Assert(!online.IsProtected);
+    AssertNear(0, online.TotalProtectedHours);
+
+    Assert(tracker.SetAuthorizedPlayerOnline(used.Key, false, 120));
+    Assert(tracker.TryGetSnapshot(used.Key, 140, false, out AccessPolicySnapshot offline, out _));
+    Assert(offline.IsProtected);
+    AssertNear(20, offline.TotalProtectedHours);
+
+    var claim = new LandClaim
+    {
+        OwnedByPlayerUid = "owner",
+        PermittedPlayerUids = new Dictionary<string, EnumBlockAccessFlags>
+        {
+            ["member"] = EnumBlockAccessFlags.Use
+        }
+    };
+    Assert(ContainerAccessPolicy.TryCreate(claim, out ContainerAccessPolicy? claimPolicy));
+    var claimTracker = new AccessPolicyTracker();
+    Assert(claimTracker.EnsurePolicy(claimPolicy!, 200, true));
+    Assert(claimTracker.TryGetSnapshot(claimPolicy!.Key, 210, true, out AccessPolicySnapshot claimOnline, out _));
+    Assert(!claimOnline.IsProtected);
+    Assert(claimPolicy.AllowsPlayer("owner", Array.Empty<int>()));
+    Assert(claimPolicy.AllowsPlayer("member", Array.Empty<int>()));
+    Assert(claimTracker.SetAuthorizedPlayerOnline(claimPolicy.Key, false, 210));
+    Assert(claimTracker.TryGetSnapshot(claimPolicy.Key, 230, false, out AccessPolicySnapshot claimOffline, out _));
+    Assert(claimOffline.IsProtected);
+    AssertNear(20, claimOffline.TotalProtectedHours);
+}
+
+static void TestCrockInteractionValidation()
+{
+    var crock = new BlockEntityCrock
+    {
+        Block = new Block { Attributes = Json("{ servingCapacity: 4 }") }
+    };
+    var hand = new InventoryGeneric(1, "test-hand", null);
+
+    Assert(!CrockUseRules.IsPotentialFoodTransfer(crock, hand[0]));
+
+    hand[0].Itemstack = new ItemStack(new Item { Attributes = Json("{ mealContainer: false }") });
+    Assert(!CrockUseRules.IsPotentialFoodTransfer(crock, hand[0]));
+
+    hand[0].Itemstack = new ItemStack(new Item
+    {
+        Attributes = Json("{ mealContainer: true, servingCapacity: 1 }")
+    });
+    Assert(!CrockUseRules.IsPotentialFoodTransfer(crock, hand[0]));
+
+    crock.QuantityServings = 2;
+    crock.Inventory[0].Itemstack = new ItemStack(new Item());
+    Assert(CrockUseRules.IsPotentialFoodTransfer(crock, hand[0]));
+
+    crock.QuantityServings = 0;
+    crock.Inventory[0].Itemstack = null;
+    hand[0].Itemstack!.Attributes.SetFloat("quantityServings", 2);
+    Assert(CrockUseRules.IsPotentialFoodTransfer(crock, hand[0]));
+
+    crock.QuantityServings = 1;
+    Assert(!CrockUseRules.IsPotentialFoodTransfer(crock, hand[0]));
+
+    var heldCrock = new BlockCrock { Attributes = Json("{ mealContainer: true }") };
+    hand[0].Itemstack = new ItemStack(heldCrock, 2);
+    hand[0].Itemstack!.Attributes.SetFloat("quantityServings", 2);
+    crock.QuantityServings = 0;
+    Assert(!CrockUseRules.IsPotentialFoodTransfer(crock, hand[0]));
+}
+
+static void TestCrockStatePersistence()
+{
+    var source = new TreeAttribute();
+    source.SetBool("offlineNoSpoilCrockUsed", true);
+    source.SetString("offlineNoSpoilLastOpenerUid", "player-a");
+
+    var behavior = new OfflineNoSpoilContainerBehavior(new BlockEntityCrock());
+    behavior.FromTreeAttributes(source, null!);
+    var restored = new TreeAttribute();
+    behavior.ToTreeAttributes(restored);
+
+    Assert(restored.GetBool("offlineNoSpoilCrockUsed", false));
+    Assert(restored.GetString("offlineNoSpoilLastOpenerUid", null) == "player-a");
+}
+
+static void TestCrockPatchCompatibility()
+{
+    const string harmonyId = "vscnstudio.offlinenospoil.tests.crockpatch";
+    var harmony = new Harmony(harmonyId);
+    try
+    {
+        OfflineNoSpoilCrockPatch.Install(harmony);
+        var interaction = AccessTools.Method(typeof(BlockCrock), nameof(BlockCrock.OnBlockInteractStart),
+            new[] { typeof(IWorldAccessor), typeof(IPlayer), typeof(BlockSelection) });
+        var initialize = AccessTools.Method(typeof(BlockEntityCrock), nameof(BlockEntityCrock.Initialize),
+            new[] { typeof(ICoreAPI) });
+        Assert(interaction is not null && Harmony.GetPatchInfo(interaction!)?.Owners.Contains(harmonyId) == true);
+        Assert(initialize is not null && Harmony.GetPatchInfo(initialize!)?.Owners.Contains(harmonyId) == true);
+    }
+    finally
+    {
+        harmony.UnpatchAll(harmonyId);
+    }
+}
+
+static void TestContainerTooltipLastUser()
+{
+    Assert(OfflineNoSpoilTooltipRuntime.SelectLastUserName("Alice", "not recorded") == "Alice");
+    Assert(OfflineNoSpoilTooltipRuntime.SelectLastUserName("", "not recorded") == "not recorded");
+    Assert(OfflineNoSpoilTooltipRuntime.SelectLastUserName(null, "not recorded") == "not recorded");
+
+    var ordinary = new OfflineNoSpoilTooltipPacket { IsCrock = false, LastUserName = "Alice" };
+    var crock = new OfflineNoSpoilTooltipPacket { IsCrock = true, LastUserName = "Bob" };
+    Assert(ordinary.LastUserName == "Alice");
+    Assert(crock.LastUserName == "Bob");
+}
+
+static JsonObject Json(string value) => new(JObject.Parse(value));
 
 static void TestPerishFactor()
 {

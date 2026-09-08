@@ -29,4 +29,6 @@ internal sealed class OfflineNoSpoilTooltipPacket
     [ProtoMember(16)] public bool ProtectionAvailable { get; set; }
     [ProtoMember(17)] public bool ClearAllContainers { get; set; }
     [ProtoMember(18)] public string InventoryId { get; set; } = string.Empty;
+    [ProtoMember(19)] public bool IsCrock { get; set; }
+    [ProtoMember(20)] public string LastUserName { get; set; } = string.Empty;
 }

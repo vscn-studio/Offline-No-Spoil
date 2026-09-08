@@ -5,7 +5,7 @@
 ## 基本信息
 
 - 模组 ID：`offlinenospoil`
-- 当前版本：`1.6.0`
+- 当前版本：`1.6.1-pre.1`
 - 游戏版本：Vintage Story `1.22.0` 及以上
 - 运行端：服务端保护逻辑 + 客户端状态显示
 - 客户端是否必须安装：是（与服务端相同版本）
@@ -66,9 +66,17 @@ Offline No Spoil
 
 符合 `ContainerBlockCodePatterns` 的容器在明确的私人领地内按领地权限保护：领地主、领地所属玩家组、被明确授予 `Use` 的玩家及玩家组都属于授权使用者。任一授权使用者在线时正常腐败；全部离线且无人打开容器时按 `ContainerSpoilMultiplier` 运行。
 
+普通容器的腐烂信息会显示最后打开该容器的玩家名称；尚未打开过时显示“未记录”。
+
 领地外、公共领地、重叠领地和权限无法确认的容器分别由四个 `Protect...Containers` 开关控制。`FallbackContainerProtectionMode: "LastOpener"` 保留最后打开者规则；设为 `"WhenUnattended"` 时不需要最后打开者，只要无人打开便按 `ContainerSpoilMultiplier` 运行。
 
 兜底开关关闭、容器尚未有最后打开者、领地或权限读取失败时，容器正常腐败；无法可靠确认的历史时段不会补偿。
+
+### 陶罐
+
+放置的陶罐会记录最后使用者。未密封且从未取放食物的陶罐按原版速度腐烂；密封且从未使用的陶罐按 `ContainerSpoilMultiplier` 保护。玩家成功用碗或其他原版餐具取食，或成功向空陶罐加入食物后，该玩家会成为最后使用者。私人领地内按普通容器的完整授权策略判断，领地主或任一拥有 `Use` 权限的玩家或组成员在线时正常腐烂；领地外及其他兜底场景按最后使用者是否在线判断。
+
+空手点击、无效餐具或未实际转移食物不会改变最后使用者。陶罐不维护持续打开状态，附近没有权限关系的玩家不会改变腐烂速度。陶罐腐烂信息会显示最后使用者名称；空手右键只刷新信息，不会被记录为使用。原版未密封、密封和配方倍率会继续生效，最终速度为原版陶罐倍率与 Offline No Spoil 倍率的乘积。
 
 ### 倍率
 
@@ -81,7 +89,7 @@ Offline No Spoil
 ## 安装
 
 1. 停止服务器并备份世界。
-2. 将 `artifacts/offlinenospoil-1.6.0.zip` 放入服务器的 `VintagestoryData/Mods` 目录，不需要解压。
+2. 将 `artifacts/offlinenospoil-1.6.1-pre.1.zip` 放入服务器的 `VintagestoryData/Mods` 目录，不需要解压。
 3. 将同一个压缩包也放入客户端的 `VintagestoryData/Mods` 目录；客户端必须与服务端使用相同版本。
 4. 启动服务器，确认日志出现 `[OfflineNoSpoil] Loaded.`。
 5. 首次启动会生成 `VintagestoryData/ModConfig/offlinenospoil.json`。
@@ -182,7 +190,7 @@ dotnet run --project OfflineNoSpoil.Tests/OfflineNoSpoil.Tests.csproj -c Release
 ./package.ps1
 ```
 
-生成的发布包位于 `artifacts/offlinenospoil-1.6.0.zip`。
+生成的发布包位于 `artifacts/offlinenospoil-1.6.1-pre.1.zip`。
 
 ## 许可证
 

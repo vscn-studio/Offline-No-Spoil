@@ -64,6 +64,7 @@ public sealed class OfflineNoSpoilConfig
         "game:talldisplaycase-*",
         "game:scrollrack*",
         "game:woodbucket*",
+        "game:crock-*",
         "chiseltools:chiseledchest-*",
         "chiseltools:chiseledstoragevessel-*",
         "chiseltools:chiseledbarrel*",
