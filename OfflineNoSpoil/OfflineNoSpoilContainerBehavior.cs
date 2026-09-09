@@ -205,7 +205,13 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         base.GetBlockInfo(forPlayer, dsc);
         if (Blockentity.Api?.Side == EnumAppSide.Client && inventory is not null &&
             OfflineNoSpoilTooltipRuntime.TryBuildContainerLine(inventory, out string line))
-            dsc.AppendLine().Append(line).AppendLine();
+        {
+            // FoodShelves custom GetBlockInfo implementations may reach this
+            // behavior through more than one base call. Keep one copy while
+            // still appending the status when its own text is absent.
+            if (dsc.Length == 0 || !dsc.ToString().Contains(line, StringComparison.Ordinal))
+                dsc.AppendLine().Append(line).AppendLine();
+        }
     }
 
     public override void OnBlockUnloaded()
@@ -469,9 +475,17 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
 
     internal void RefreshTooltip(IServerPlayer player)
     {
-        if (modSystem is null || protectionDisabled) return;
-        if (TryGetSnapshot(out AccessPolicySnapshot snapshot))
+        if (modSystem is null) return;
+        if (protectionDisabled)
+        {
+            SendTooltip(player, default, false);
+            return;
+        }
+
+        if (EnsureCurrentPolicy(out AccessPolicySnapshot snapshot, out _))
             SendTooltip(player, snapshot, true);
+        else
+            SendTooltip(player, default, false);
     }
 
     private float OnAcquireTransitionSpeed(EnumTransitionType transitionType, ItemStack stack, float currentMultiplier)

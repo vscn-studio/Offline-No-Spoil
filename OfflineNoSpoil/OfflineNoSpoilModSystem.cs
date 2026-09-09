@@ -123,18 +123,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         reconciler = new PerishReconciler(api, Config);
         harmony = new Harmony(HarmonyId);
         OfflineNoSpoilCrockPatch.Install(harmony);
-        if (api.ModLoader.IsModEnabled("foodshelves"))
-        {
-            try
-            {
-                int patchedMethods = OfflineNoSpoilFoodShelvesCompatibility.Install(harmony);
-                api.Logger.Notification($"[OfflineNoSpoil] FoodShelves compatibility installed ({patchedMethods} interaction methods). Enabled={Config.EnableFoodShelvesCompatibility}.");
-            }
-            catch (Exception exception)
-            {
-                api.Logger.Warning($"[OfflineNoSpoil] FoodShelves compatibility could not be installed; FoodShelves containers will use normal perish rates unless handled by standard inventory events. {exception.Message}");
-            }
-        }
+        InstallFoodShelvesCompatibility(api, harmony, Config.EnableFoodShelvesCompatibility);
 
         api.Event.SaveGameLoaded += OnSaveGameLoaded;
         api.Event.GameWorldSave += OnGameWorldSave;
@@ -153,6 +142,25 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         OfflineNoSpoilTooltipRuntime.Clear();
         tooltipClientChannel = api.Network.GetChannel("offlinenospoil.tooltip")
             .SetMessageHandler<OfflineNoSpoilTooltipPacket>(OnTooltipState);
+
+        // FoodShelves containers render their own block info and variant mesh,
+        // so its compatibility hooks must also be active on the client.
+        harmony ??= new Harmony(HarmonyId);
+        InstallFoodShelvesCompatibility(api, harmony, true);
+    }
+
+    private static void InstallFoodShelvesCompatibility(ICoreAPI api, Harmony harmony, bool enabled)
+    {
+        if (!api.ModLoader.IsModEnabled("foodshelves")) return;
+        try
+        {
+            int patchedMethods = OfflineNoSpoilFoodShelvesCompatibility.Install(harmony);
+            api.Logger.Notification($"[OfflineNoSpoil] FoodShelves compatibility installed ({patchedMethods} interaction methods). Enabled={enabled}.");
+        }
+        catch (Exception exception)
+        {
+            api.Logger.Warning($"[OfflineNoSpoil] FoodShelves compatibility could not be installed; FoodShelves containers will use normal perish rates unless handled by standard inventory events. {exception.Message}");
+        }
     }
 
     public override void Dispose()
@@ -441,6 +449,13 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     internal void RegisterLoadedContainer(OfflineNoSpoilContainerBehavior behavior)
     {
         loadedContainers.Add(behavior);
+    }
+
+    internal void RefreshLoadedContainerTooltip(OfflineNoSpoilContainerBehavior behavior)
+    {
+        if (serverApi is null) return;
+        foreach (IServerPlayer player in serverApi.World.AllOnlinePlayers.OfType<IServerPlayer>())
+            behavior.RefreshTooltip(player);
     }
 
     internal void UnregisterLoadedContainer(OfflineNoSpoilContainerBehavior behavior)
@@ -756,6 +771,8 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         {
             OnlineResult result = tracker.MarkOnline(player.PlayerUID, CurrentHours);
             SendPlayerTooltipState(player);
+            foreach (OfflineNoSpoilContainerBehavior behavior in loadedContainers.ToArray())
+                behavior.RefreshTooltip(player);
             AddOnlineGroupMemberships(player);
             QueueAccessStateChanged(player);
             if (!Config.Enabled || !Config.ProtectPlayerInventory)
@@ -1324,7 +1341,10 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         }
 
         if (!ShouldProtectFallbackContainer(claims)) return false;
-        bool unattended = string.Equals(Config.FallbackContainerProtectionMode, "WhenUnattended", StringComparison.OrdinalIgnoreCase);
+        bool unattended = string.Equals(Config.FallbackContainerProtectionMode, "WhenUnattended", StringComparison.OrdinalIgnoreCase)
+            // FoodShelves sealed containers need an initial policy before the
+            // first interaction; once used, lastOpenerUid is recorded normally.
+            || (lastOpenerUid is null && IsFoodShelvesContainer(position));
         bool created = unattended
             ? ContainerAccessPolicy.TryCreateUnattendedFallback(GetFallbackScopeKey(position), out policy)
             : ContainerAccessPolicy.TryCreateFallback(GetFallbackScopeKey(position), lastOpenerUid, out policy);
@@ -1344,6 +1364,20 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         if (claims.Length > 1) return Config.ProtectOverlappingClaimContainers;
         if (claims[0].AllowUseEveryone) return Config.ProtectPublicClaimContainers;
         return Config.ProtectUnknownClaimContainers;
+    }
+
+    private bool IsFoodShelvesContainer(Vintagestory.API.MathTools.BlockPos position)
+    {
+        try
+        {
+            return Config.EnableFoodShelvesCompatibility &&
+                OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode(
+                    serverApi?.World.BlockAccessor.GetBlock(position)?.Code.ToString());
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static string GetFallbackScopeKey(Vintagestory.API.MathTools.BlockPos position)

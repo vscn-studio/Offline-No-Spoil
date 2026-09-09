@@ -35,3 +35,7 @@ ehthumbs.db
 *.temp
 *.log
 ~$*
+
+# Local reverse-engineering artifacts
+decomp/
+FoodShelves.dll

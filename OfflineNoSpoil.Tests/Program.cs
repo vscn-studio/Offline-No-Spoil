@@ -610,7 +610,15 @@ static void TestCrockPatchCompatibility()
 
 static void TestFoodShelvesCompatibilityDiscovery()
 {
-    Assert(OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode("foodshelves:breadshelf-normal-north"));
+    Assert(!OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode("foodshelves:breadshelf-normal-north"));
+    Assert(OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode("foodshelves:jar-normal"));
+    Assert(OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode("foodshelves:jarlarge-normal"));
+    Assert(OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode("foodshelves:fruitcooler-normal-north"));
+    Assert(OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode("foodshelves:meatfreezer-normal-east"));
+    Assert(OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode("foodshelves:wallcabinet-normal"));
+    Assert(OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode("foodshelves:fooddisplaycase-normal"));
+    Assert(OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode("foodshelves:coolingcabinet-normal-north"));
+    Assert(!OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode("foodshelves:jarstand-normal"));
     Assert(OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode("FoodShelves:CoolingCabinet-normal-east"));
     Assert(!OfflineNoSpoilFoodShelvesCompatibility.IsFoodShelvesCode("game:shelf-oak-north"));
 
@@ -626,6 +634,7 @@ static void TestFoodShelvesCompatibilityDiscovery()
     try
     {
         Assert(OfflineNoSpoilFoodShelvesCompatibility.Install(harmony, fixture) == 3);
+        Assert(OfflineNoSpoilFoodShelvesCompatibility.Install(harmony, fixture) == 0);
         foreach (var method in methods)
             Assert(Harmony.GetPatchInfo(method)?.Owners.Contains(harmonyId) == true);
         var initialize = AccessTools.DeclaredMethod(fixture, nameof(BlockEntity.Initialize), new[] { typeof(ICoreAPI) });

@@ -2,6 +2,26 @@
 
 项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的格式，版本号遵循语义化版本。
 
+## [1.6.1-pre.3] - 2026-09-09
+
+### 中文
+
+- 修复 FoodShelves 3.x 容器重新进入游戏后冰箱、冷藏柜等变体网格可能不显示材质的问题。
+- 修复客户端和服务端重复安装 FoodShelves 兼容钩子导致最后使用者状态丢失的问题。
+- FoodShelves 兼容范围限定为 Jar、Large Jar、冷藏柜、冰柜、冰箱、墙柜和封闭展示柜；这些容器现在可以显示 Offline No Spoil 腐烂状态。
+- 移除客户端强制重建 FoodShelves 网格的逻辑，避免开盖容器重新进入游戏后材质丢失。
+- 玩家进入游戏或 FoodShelves 容器区块加载时同步容器状态，无需先进行一次取放交互。
+- 调整状态同步时机，使用 FoodShelves 完成初始化后的稳定库存 ID，避免临时 ID 导致提示关联错误。
+
+### English
+
+- Fixed FoodShelves 3.x variant meshes sometimes losing their materials after rejoining the game, especially on freezers and cooling cabinets.
+- Fixed duplicate client/server FoodShelves compatibility installation that could discard the last-user state.
+- Limited FoodShelves compatibility to jars, large jars, cooling cabinets, fruit coolers, meat freezers, wall cabinets, and closed display cases.
+- Removed forced client-side FoodShelves mesh rebuilding so open containers retain their materials after rejoining.
+- Container status is synchronized when a player joins or a FoodShelves container chunk loads, so an interaction is no longer required first.
+- Delayed status synchronization until FoodShelves assigns its stable inventory ID, preventing tooltip association failures caused by temporary IDs.
+
 ## [1.6.1-pre.2] - 2026-09-08
 
 - 增加 FoodShelves 3.x 软兼容：无需硬依赖或额外兼容模组，自动识别 `foodshelves:*` 容器的直接取放交互、最后成功使用者和食品舱门状态。

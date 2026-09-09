@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Threading;
 using HarmonyLib;
 using Vintagestory.API.Common;
+using Vintagestory.API.Datastructures;
 using Vintagestory.GameContent;
 
 namespace VSCNStudio.OfflineNoSpoil;
@@ -19,15 +20,32 @@ internal static class OfflineNoSpoilFoodShelvesCompatibility
     private const string BaseContainerTypeName = "FoodShelves.BEBaseFSContainer";
     private static readonly Type[] InteractionParameters =
         { typeof(IPlayer), typeof(BlockSelection), typeof(string) };
+    private static readonly Type[] BlockInteractionParameters =
+        { typeof(IWorldAccessor), typeof(IPlayer), typeof(BlockSelection) };
+    private static readonly Type[] ContainedInteractionParameters =
+        { typeof(BlockEntityContainer), typeof(ItemSlot), typeof(IPlayer), typeof(BlockSelection) };
 
     [ThreadStatic]
     private static Dictionary<BlockEntityContainer, FoodShelvesPatchState>? activeInteractions;
 
     private static int runtimeWarningEmitted;
 
-    internal static bool IsFoodShelvesCode(string? blockCode) =>
-        !string.IsNullOrWhiteSpace(blockCode) &&
-        blockCode.StartsWith("foodshelves:", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsFoodShelvesCode(string? blockCode)
+    {
+        if (string.IsNullOrWhiteSpace(blockCode)) return false;
+        string code = blockCode.Trim();
+        if (!code.StartsWith("foodshelves:", StringComparison.OrdinalIgnoreCase)) return false;
+        int familyStart = "foodshelves:".Length;
+        int familyEnd = code.IndexOf('-', familyStart);
+        string family = (familyEnd < 0 ? code : code[..familyEnd])[familyStart..];
+        return family.Equals("jar", StringComparison.OrdinalIgnoreCase)
+            || family.Equals("jarlarge", StringComparison.OrdinalIgnoreCase)
+            || family.Equals("coolingcabinet", StringComparison.OrdinalIgnoreCase)
+            || family.Equals("fruitcooler", StringComparison.OrdinalIgnoreCase)
+            || family.Equals("meatfreezer", StringComparison.OrdinalIgnoreCase)
+            || family.Equals("wallcabinet", StringComparison.OrdinalIgnoreCase)
+            || family.Equals("fooddisplaycase", StringComparison.OrdinalIgnoreCase);
+    }
 
     internal static int Install(Harmony harmony)
     {
@@ -42,10 +60,19 @@ internal static class OfflineNoSpoilFoodShelvesCompatibility
             throw new TypeLoadException($"{baseContainerType.FullName} is not a BlockEntityContainer.");
 
         MethodInfo[] interactions = FindInteractionMethods(baseContainerType).ToArray();
+        // Server and client startup can call Install in the same process. Harmony
+        // keeps patches globally by owner, so avoid wrapping the same methods twice.
+        if (interactions.Length > 0 &&
+            Harmony.GetPatchInfo(interactions[0])?.Owners.Contains(harmony.Id) == true)
+            return 0;
         if (interactions.Length == 0)
             throw new MissingMethodException(baseContainerType.FullName, "OnInteract(IPlayer, BlockSelection, string)");
         MethodInfo initialize = AccessTools.DeclaredMethod(baseContainerType, nameof(BlockEntity.Initialize), new[] { typeof(ICoreAPI) })
             ?? throw new MissingMethodException(baseContainerType.FullName, "Initialize(ICoreAPI)");
+        MethodInfo? getBlockInfo = AccessTools.DeclaredMethod(baseContainerType, nameof(BlockEntity.GetBlockInfo),
+            new[] { typeof(IPlayer), typeof(System.Text.StringBuilder) });
+        MethodInfo[] blockInteractions = FindBlockInteractionMethods(baseContainerType).ToArray();
+        MethodInfo[] containedInteractions = FindContainedInteractionMethods(baseContainerType.Assembly).ToArray();
 
         var prefix = new HarmonyMethod(typeof(OfflineNoSpoilFoodShelvesCompatibility), nameof(InteractionPrefix));
         var postfix = new HarmonyMethod(typeof(OfflineNoSpoilFoodShelvesCompatibility), nameof(InteractionPostfix));
@@ -53,10 +80,37 @@ internal static class OfflineNoSpoilFoodShelvesCompatibility
         foreach (MethodInfo interaction in interactions)
             harmony.Patch(interaction, prefix: prefix, postfix: postfix, finalizer: finalizer);
 
+        var blockPrefix = new HarmonyMethod(typeof(OfflineNoSpoilFoodShelvesCompatibility), nameof(BlockInteractionPrefix));
+        var blockPostfix = new HarmonyMethod(typeof(OfflineNoSpoilFoodShelvesCompatibility), nameof(BlockInteractionPostfix));
+        var blockFinalizer = new HarmonyMethod(typeof(OfflineNoSpoilFoodShelvesCompatibility), nameof(BlockInteractionFinalizer));
+        foreach (MethodInfo interaction in blockInteractions)
+            harmony.Patch(interaction, prefix: blockPrefix, postfix: blockPostfix, finalizer: blockFinalizer);
+
+
+        var containedPrefix = new HarmonyMethod(typeof(OfflineNoSpoilFoodShelvesCompatibility), nameof(ContainedInteractionPrefix));
+        var containedPostfix = new HarmonyMethod(typeof(OfflineNoSpoilFoodShelvesCompatibility), nameof(ContainedInteractionPostfix));
+        var containedFinalizer = new HarmonyMethod(typeof(OfflineNoSpoilFoodShelvesCompatibility), nameof(ContainedInteractionFinalizer));
+        foreach (MethodInfo interaction in containedInteractions)
+            harmony.Patch(interaction, prefix: containedPrefix, postfix: containedPostfix, finalizer: containedFinalizer);
         harmony.Patch(
             initialize,
             postfix: new HarmonyMethod(typeof(OfflineNoSpoilFoodShelvesCompatibility), nameof(InitializePostfix)));
+        if (getBlockInfo is not null)
+            harmony.Patch(
+                getBlockInfo,
+                postfix: new HarmonyMethod(typeof(OfflineNoSpoilFoodShelvesCompatibility), nameof(GetBlockInfoPostfix)));
 
+        // Coolers override BEBaseFSContainer.GetBlockInfo and therefore do
+        // not reach its postfix. Patch their own implementation as well.
+        Type? coolerType = AccessTools.TypeByName("FoodShelves.BEBaseFSCooler");
+        MethodInfo? coolerInfo = coolerType is null
+            ? null
+            : AccessTools.DeclaredMethod(coolerType, nameof(BlockEntity.GetBlockInfo),
+                new[] { typeof(IPlayer), typeof(System.Text.StringBuilder) });
+        if (coolerInfo is not null)
+            harmony.Patch(
+                coolerInfo,
+                postfix: new HarmonyMethod(typeof(OfflineNoSpoilFoodShelvesCompatibility), nameof(GetBlockInfoPostfix)));
         return interactions.Length;
     }
 
@@ -67,6 +121,25 @@ internal static class OfflineNoSpoilFoodShelvesCompatibility
                      .Distinct())
         {
             MethodInfo? method = AccessTools.DeclaredMethod(type, "OnInteract", InteractionParameters);
+            if (method is not null && method.ReturnType == typeof(bool)) yield return method;
+        }
+    }
+
+    internal static IEnumerable<MethodInfo> FindBlockInteractionMethods(Type baseContainerType)
+    {
+        foreach (Type type in GetLoadableTypes(baseContainerType.Assembly))
+        {
+            if (type.Namespace is null || !type.Namespace.StartsWith("FoodShelves", StringComparison.Ordinal)) continue;
+            MethodInfo? method = AccessTools.DeclaredMethod(type, "OnBlockInteractStart", BlockInteractionParameters);
+            if (method is not null && method.ReturnType == typeof(bool)) yield return method;
+        }
+    }
+
+    internal static IEnumerable<MethodInfo> FindContainedInteractionMethods(Assembly assembly)
+    {
+        foreach (Type type in GetLoadableTypes(assembly))
+        {
+            MethodInfo? method = AccessTools.DeclaredMethod(type, "OnContainedInteractStart", ContainedInteractionParameters);
             if (method is not null && method.ReturnType == typeof(bool)) yield return method;
         }
     }
@@ -94,18 +167,7 @@ internal static class OfflineNoSpoilFoodShelvesCompatibility
             if (__instance is not BlockEntityContainer container || container.Api?.Side != EnumAppSide.Server)
                 return;
 
-            activeInteractions ??= new Dictionary<BlockEntityContainer, FoodShelvesPatchState>();
-            // Overrides commonly call the patched base method.  Only the
-            // outermost call may reconcile and commit the interaction.
-            if (activeInteractions.ContainsKey(container)) return;
-
-            OfflineNoSpoilContainerBehavior? behavior = container.GetBehavior<OfflineNoSpoilContainerBehavior>();
-            if (behavior is null) return;
-
-            behavior.PrepareDirectContainerUse();
-            FoodShelvesInteractionState interaction = FoodShelvesInteractionState.Capture(container, __0);
-            __state = new FoodShelvesPatchState(container, behavior, __0, interaction);
-            activeInteractions[container] = __state;
+            BeginInteraction(container, __0, out __state);
         }
         catch (Exception exception)
         {
@@ -113,24 +175,111 @@ internal static class OfflineNoSpoilFoodShelvesCompatibility
         }
     }
 
-    private static void InteractionPostfix(FoodShelvesPatchState? __state)
+    private static void BlockInteractionPrefix(
+        object __instance,
+        IWorldAccessor __0,
+        IPlayer __1,
+        BlockSelection __2,
+        out FoodShelvesPatchState? __state)
     {
-        CompletePatch(__state);
+        __state = null;
+        try
+        {
+            if (__0.Side != EnumAppSide.Server || __2?.Position is null) return;
+            if (__0.BlockAccessor.GetBlockEntity(__2.Position) is BlockEntityContainer container)
+                BeginInteraction(container, __1, out __state);
+        }
+        catch (Exception exception)
+        {
+            WarnRuntimeOnce(__instance as BlockEntity, exception);
+        }
     }
 
-    private static Exception? InteractionFinalizer(Exception? __exception, FoodShelvesPatchState? __state)
+    private static void BlockInteractionPostfix(FoodShelvesPatchState? __state, bool __result)
     {
-        CompletePatch(__state);
+        CompletePatch(__state, __result);
+    }
+
+    private static Exception? BlockInteractionFinalizer(Exception? __exception, FoodShelvesPatchState? __state, bool __result)
+    {
+        CompletePatch(__state, __result);
         return __exception;
     }
 
-    private static void CompletePatch(FoodShelvesPatchState? state)
+    private static void ContainedInteractionPrefix(
+        object __instance,
+        BlockEntityContainer __0,
+        ItemSlot __1,
+        IPlayer __2,
+        BlockSelection __3,
+        out FoodShelvesPatchState? __state)
+    {
+        __state = null;
+        try
+        {
+            if (__0?.Api?.Side != EnumAppSide.Server) return;
+            BeginInteraction(__0, __2, out __state);
+        }
+        catch (Exception exception)
+        {
+            WarnRuntimeOnce(__instance as BlockEntity, exception);
+        }
+    }
+
+    private static void ContainedInteractionPostfix(FoodShelvesPatchState? __state, bool __result)
+    {
+        CompletePatch(__state, __result);
+    }
+
+    private static Exception? ContainedInteractionFinalizer(Exception? __exception, FoodShelvesPatchState? __state, bool __result)
+    {
+        CompletePatch(__state, __result);
+        return __exception;
+    }
+
+    private static void BeginInteraction(
+        BlockEntityContainer container,
+        IPlayer player,
+        out FoodShelvesPatchState? state)
+    {
+        state = null;
+        activeInteractions ??= new Dictionary<BlockEntityContainer, FoodShelvesPatchState>();
+        // Overrides commonly call a patched base method. Only the outermost
+        // entry may reconcile and commit the interaction.
+        if (activeInteractions.ContainsKey(container)) return;
+
+        OfflineNoSpoilContainerBehavior? behavior = container.GetBehavior<OfflineNoSpoilContainerBehavior>();
+        if (behavior is null) return;
+
+        behavior.PrepareDirectContainerUse();
+        FoodShelvesInteractionState interaction = FoodShelvesInteractionState.Capture(container, player);
+        state = new FoodShelvesPatchState(container, behavior, player, interaction);
+        activeInteractions[container] = state;
+    }
+
+    private static void InteractionPostfix(FoodShelvesPatchState? __state, bool __result)
+    {
+        CompletePatch(__state, __result);
+    }
+
+    private static Exception? InteractionFinalizer(Exception? __exception, FoodShelvesPatchState? __state, bool __result)
+    {
+        CompletePatch(__state, __result);
+        return __exception;
+    }
+
+    private static void CompletePatch(FoodShelvesPatchState? state, bool successful = false)
     {
         if (state is null || state.Completed) return;
         state.Completed = true;
         try
         {
-            if (state.Interaction.HasChanged(state.Container, out bool doorKnown, out bool doorOpen, out bool doorChanged))
+            bool changed = state.Interaction.HasChanged(state.Container, out bool doorKnown, out bool doorOpen, out bool doorChanged);
+            // Some FoodShelves block entry points return success after
+            // handling a transfer/door action that is represented by a custom
+            // nested state. A successful result is authoritative for the
+            // last-user record even if the stack snapshot is unchanged.
+            if (changed || successful)
                 state.Behavior.RecordDirectContainerUse(state.Player);
             if (doorKnown && doorChanged)
             {
@@ -152,16 +301,45 @@ internal static class OfflineNoSpoilFoodShelvesCompatibility
     {
         try
         {
-            if (__instance is not BlockEntityContainer container || container.Api?.Side != EnumAppSide.Server)
+            if (__instance is not BlockEntityContainer container || container.Api is null)
                 return;
             OfflineNoSpoilContainerBehavior? behavior = container.GetBehavior<OfflineNoSpoilContainerBehavior>();
             if (behavior is null) return;
+
+            // FoodShelves owns client mesh and animation restoration.
+            // Do not rebuild its mesh before variant attributes and door state
+            // have been deserialized.
+            if (container.Api.Side != EnumAppSide.Server)
+                return;
 
             // FoodShelves subscribes its transition handler after the block
             // entity base initializer has initialized behaviors.
             behavior.MoveTransitionHandlerLast();
             if (FoodShelvesInteractionState.TryReadDoorOpen(container, out bool doorOpen))
                 behavior.SetExternalOpenState(doorOpen);
+            // LateInitialize has now assigned FoodShelves' final inventory ID.
+            // Broadcast after that point so client tooltip lookup can use both
+            // the stable ID and the position fallback.
+            container.Api.ModLoader.GetModSystem<OfflineNoSpoilModSystem>()
+                ?.RefreshLoadedContainerTooltip(behavior);
+        }
+        catch (Exception exception)
+        {
+            WarnRuntimeOnce(__instance as BlockEntity, exception);
+        }
+    }
+
+    private static void GetBlockInfoPostfix(
+        object __instance,
+        IPlayer __0,
+        System.Text.StringBuilder __1)
+    {
+        try
+        {
+            if (__instance is not BlockEntityContainer container || container.Api?.Side != EnumAppSide.Client)
+                return;
+            OfflineNoSpoilContainerBehavior? behavior = container.GetBehavior<OfflineNoSpoilContainerBehavior>();
+            behavior?.GetBlockInfo(__0, __1);
         }
         catch (Exception exception)
         {
