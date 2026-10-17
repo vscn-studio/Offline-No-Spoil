@@ -7,7 +7,7 @@
     <OutputPath>bin\$(Configuration)\Mods\mod</OutputPath>
     <AssemblyName>VSCNStudio.OfflineNoSpoil</AssemblyName>
     <RootNamespace>VSCNStudio.OfflineNoSpoil</RootNamespace>
-    <Version>1.6.1-pre.3</Version>
+    <Version>1.6.1-pre.5</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,6 +17,10 @@
     </Reference>
     <Reference Include="VSSurvivalMod">
       <HintPath>$(VINTAGE_STORY)/Mods/VSSurvivalMod.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="VSEssentials">
+      <HintPath>$(VINTAGE_STORY)/Mods/VSEssentials.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="Newtonsoft.Json">

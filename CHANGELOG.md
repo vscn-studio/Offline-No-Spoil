@@ -2,6 +2,34 @@
 
 项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的格式，版本号遵循语义化版本。
 
+## [1.6.1-pre.5] - 2026-10-17
+
+### 中文
+
+- 修复 FoodShelves 柜体在恢复开门、开抽屉、冰或水动画后仍可能不可见的问题：动画行为提前接管渲染时，原版流程会跳过尚未执行的网格与渲染器初始化。
+- 在动画接管判断之前生成缺失网格，保留已有渲染器及动画状态，继续兼容空网格缓存恢复。
+- 回归测试使用游戏实际的动画行为，覆盖四类已保存动画、同类柜体缓存复用、首次同步重置和关闭后静态渲染；同时验证测试整合包中实际 FoodShelves DLL 的两个补丁。
+
+### English
+
+- Fixed FoodShelves cabinets remaining invisible when saved door, drawer, ice, or water animations bypassed mesh and renderer initialization.
+- Generates missing meshes before animation takeover while preserving existing renderers, animation state, and null-cache recovery.
+- Added coverage using the game's animation behavior for restored animations, shared caches, sync resets, and static rendering after closing; verified both patches against the test modpack's actual FoodShelves DLL.
+
+## [1.6.1-pre.4] - 2026-10-17
+
+### 中文
+
+- 修复 FoodShelves 3.x 动画容器首次同步后可能缓存空网格，导致水果冷藏柜等柜体不可见并反复出现 `meshdata cannot be null` 的问题。
+- 缺失网格会重新生成，已有动画渲染器保留，避免在网格生成线程中重建已有渲染器；共享缓存中的空网格会被忽略。
+- 增加动画已初始化、同类柜体缓存复用及空缓存恢复的回归测试，并支持用 `FOODSHELVES_TEST_DLL` 验证实际 FoodShelves DLL 的补丁兼容性。
+
+### English
+
+- Fixed FoodShelves 3.x animated containers caching null meshes after initial synchronization, making fruit coolers and similar blocks invisible with repeated `meshdata cannot be null` errors.
+- Rebuilds missing meshes while retaining existing animation renderers, and ignores null entries in the shared mesh cache.
+- Added regression coverage for existing renderers, shared caches, and null-cache recovery, plus optional patch verification against a FoodShelves DLL through `FOODSHELVES_TEST_DLL`.
+
 ## [1.6.1-pre.3] - 2026-09-09
 
 ### 中文

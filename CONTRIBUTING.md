@@ -6,7 +6,7 @@
 
 - .NET SDK 10.0 或更高版本
 - Vintage Story 1.22.0 或更高版本
-- `VINTAGE_STORY` 环境变量，指向包含 `VintagestoryAPI.dll`、`Mods/VSSurvivalMod.dll` 和 `Lib/Newtonsoft.Json.dll` 的游戏目录
+- `VINTAGE_STORY` 环境变量，指向包含 `VintagestoryAPI.dll`、`Mods/VSSurvivalMod.dll`、`Mods/VSEssentials.dll` 和 `Lib/Newtonsoft.Json.dll` 的游戏目录
 
 PowerShell 示例：
 
@@ -15,6 +15,8 @@ $env:VINTAGE_STORY = 'D:\Games\VintageStory'
 dotnet build OfflineNoSpoil.slnx -c Release
 dotnet run --project OfflineNoSpoil.Tests/OfflineNoSpoil.Tests.csproj -c Release
 ```
+
+可选设置 `FOODSHELVES_TEST_DLL` 为实际安装的 `FoodShelves.dll` 完整路径，测试会额外验证网格缓存与绘制顺序两个补丁是否适用于该 DLL；不设置时仍运行网格缓存及已保存动画恢复的回归测试。
 
 ## 提交修改
 

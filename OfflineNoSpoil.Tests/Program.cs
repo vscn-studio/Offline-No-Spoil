@@ -30,6 +30,7 @@ var tests = new (string Name, Action Run)[]
     ("crock state persistence", TestCrockStatePersistence),
     ("crock patch compatibility", TestCrockPatchCompatibility),
     ("FoodShelves compatibility discovery", TestFoodShelvesCompatibilityDiscovery),
+    ("FoodShelves animation mesh cache recovery", FoodShelvesMeshTests.Run),
     ("FoodShelves external-open persistence", TestFoodShelvesExternalOpenPersistence),
     ("container tooltip last user", TestContainerTooltipLastUser),
     ("perish factor", TestPerishFactor),
@@ -639,6 +640,9 @@ static void TestFoodShelvesCompatibilityDiscovery()
             Assert(Harmony.GetPatchInfo(method)?.Owners.Contains(harmonyId) == true);
         var initialize = AccessTools.DeclaredMethod(fixture, nameof(BlockEntity.Initialize), new[] { typeof(ICoreAPI) });
         Assert(initialize is not null && Harmony.GetPatchInfo(initialize!)?.Owners.Contains(harmonyId) == true);
+        var fromTreeAttributes = AccessTools.DeclaredMethod(fixture, nameof(BlockEntity.FromTreeAttributes),
+            new[] { typeof(ITreeAttribute), typeof(IWorldAccessor) });
+        Assert(fromTreeAttributes is not null && Harmony.GetPatchInfo(fromTreeAttributes!)?.Owners.Contains(harmonyId) == true);
     }
     finally
     {
@@ -767,6 +771,10 @@ internal abstract class FoodShelvesDiscoveryFixture : BlockEntityContainer
     public override string InventoryClassName => "foodshelves-fixture";
 
     public override void Initialize(ICoreAPI api)
+    {
+    }
+
+    public override void FromTreeAttributes(ITreeAttribute tree, IWorldAccessor worldForResolving)
     {
     }
 

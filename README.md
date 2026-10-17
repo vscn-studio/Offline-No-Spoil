@@ -5,7 +5,7 @@
 ## 基本信息
 
 - 模组 ID：`offlinenospoil`
-- 当前版本：`1.6.1-pre.3`
+- 当前版本：`1.6.1-pre.5`
 - 游戏版本：Vintage Story `1.22.0` 及以上
 - 运行端：服务端保护逻辑 + 客户端状态显示
 - 客户端是否必须安装：是（与服务端相同版本）
@@ -84,6 +84,10 @@ Offline No Spoil
 
 FoodShelves 使用直接右键取放而不是标准库存界面。模组会在交互前结算已有食物，只有库存、手持物品或内含物实际改变后才记录最后成功使用者，因此无效点击不会改变 `LastOpener` 策略。冷柜和墙柜的食品舱门打开期间按正常速度腐烂，关门后恢复相应离线策略；门状态随方块实体存档恢复。FoodShelves 自身的冷藏、地窖和全局倍率仍与 Offline No Spoil 倍率相乘。
 
+兼容补丁也会修复 FoodShelves 3.x 在首次同步后把空动画网格写入共享缓存的问题。该问题可使水果冷藏柜等柜体不可见但仍可选中、交互，并在客户端日志出现 `meshdata cannot be null`。补丁会跳过无效缓存并补建缺失网格；已有动画渲染器保留，由 FoodShelves 继续管理门动画。升级后需重启客户端，再确认柜体显示、开关门和重新进入游戏均正常。
+
+`1.6.1-pre.5` 进一步修复已保存动画状态导致的柜体消失：柜门或抽屉打开、柜内有冰或水时，FoodShelves 可能在创建渲染器前跳过柜体网格生成，此时不会出现空网格报错。补丁会在动画决定是否接管渲染之前建立缺失网格和渲染器。测试时应同时检查空柜、装冰/水的柜子以及开门状态下重新进入游戏。
+
 ### 倍率
 
 - `0`：完全跳过受保护时段的腐败。
@@ -95,7 +99,7 @@ FoodShelves 使用直接右键取放而不是标准库存界面。模组会在�
 ## 安装
 
 1. 停止服务器并备份世界。
-2. 将 `artifacts/offlinenospoil-1.6.1-pre.3.zip` 放入服务器的 `VintagestoryData/Mods` 目录，不需要解压。
+2. 将 `artifacts/offlinenospoil-1.6.1-pre.5.zip` 放入服务器的 `VintagestoryData/Mods` 目录，不需要解压。
 3. 将同一个压缩包也放入客户端的 `VintagestoryData/Mods` 目录；客户端必须与服务端使用相同版本。
 4. 启动服务器，确认日志出现 `[OfflineNoSpoil] Loaded.`。
 5. 首次启动会生成 `VintagestoryData/ModConfig/offlinenospoil.json`。
@@ -197,7 +201,7 @@ dotnet run --project OfflineNoSpoil.Tests/OfflineNoSpoil.Tests.csproj -c Release
 ./package.ps1
 ```
 
-生成的发布包位于 `artifacts/offlinenospoil-1.6.1-pre.3.zip`。
+生成的发布包位于 `artifacts/offlinenospoil-1.6.1-pre.5.zip`。
 
 ## 许可证
 

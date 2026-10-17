@@ -29,6 +29,7 @@ internal static class OfflineNoSpoilFoodShelvesCompatibility
     private static Dictionary<BlockEntityContainer, FoodShelvesPatchState>? activeInteractions;
 
     private static int runtimeWarningEmitted;
+    private static int clientSyncLogged;
 
     internal static bool IsFoodShelvesCode(string? blockCode)
     {
@@ -69,6 +70,8 @@ internal static class OfflineNoSpoilFoodShelvesCompatibility
             throw new MissingMethodException(baseContainerType.FullName, "OnInteract(IPlayer, BlockSelection, string)");
         MethodInfo initialize = AccessTools.DeclaredMethod(baseContainerType, nameof(BlockEntity.Initialize), new[] { typeof(ICoreAPI) })
             ?? throw new MissingMethodException(baseContainerType.FullName, "Initialize(ICoreAPI)");
+        MethodInfo? fromTreeAttributes = AccessTools.DeclaredMethod(baseContainerType,
+            nameof(BlockEntity.FromTreeAttributes), new[] { typeof(ITreeAttribute), typeof(IWorldAccessor) });
         MethodInfo? getBlockInfo = AccessTools.DeclaredMethod(baseContainerType, nameof(BlockEntity.GetBlockInfo),
             new[] { typeof(IPlayer), typeof(System.Text.StringBuilder) });
         MethodInfo[] blockInteractions = FindBlockInteractionMethods(baseContainerType).ToArray();
@@ -95,6 +98,11 @@ internal static class OfflineNoSpoilFoodShelvesCompatibility
         harmony.Patch(
             initialize,
             postfix: new HarmonyMethod(typeof(OfflineNoSpoilFoodShelvesCompatibility), nameof(InitializePostfix)));
+        if (fromTreeAttributes is not null)
+            harmony.Patch(
+                fromTreeAttributes,
+                prefix: new HarmonyMethod(typeof(OfflineNoSpoilFoodShelvesCompatibility), nameof(FromTreeAttributesPrefix)),
+                postfix: new HarmonyMethod(typeof(OfflineNoSpoilFoodShelvesCompatibility), nameof(FromTreeAttributesPostfix)));
         if (getBlockInfo is not null)
             harmony.Patch(
                 getBlockInfo,
@@ -111,6 +119,7 @@ internal static class OfflineNoSpoilFoodShelvesCompatibility
             harmony.Patch(
                 coolerInfo,
                 postfix: new HarmonyMethod(typeof(OfflineNoSpoilFoodShelvesCompatibility), nameof(GetBlockInfoPostfix)));
+        OfflineNoSpoilFoodShelvesMeshPatch.Install(harmony, baseContainerType.Assembly);
         return interactions.Length;
     }
 
@@ -327,6 +336,57 @@ internal static class OfflineNoSpoilFoodShelvesCompatibility
         {
             WarnRuntimeOnce(__instance as BlockEntity, exception);
         }
+    }
+
+    private static void FromTreeAttributesPrefix(object __instance, IWorldAccessor __1, out bool? __state)
+    {
+        __state = null;
+        if (__1.Side != EnumAppSide.Client || Volatile.Read(ref clientSyncLogged) != 0) return;
+        try
+        {
+            __state = AccessTools.Field(__instance.GetType(), "receivedInitialSync")?.GetValue(__instance) as bool?;
+        }
+        catch (Exception)
+        {
+            // Diagnostics must not interrupt FoodShelves' own synchronization.
+        }
+    }
+
+    private static void FromTreeAttributesPostfix(object __instance, ITreeAttribute __0, IWorldAccessor __1, bool? __state)
+    {
+        if (__1.Side != EnumAppSide.Client || Interlocked.Exchange(ref clientSyncLogged, 1) != 0) return;
+
+        try
+        {
+            var entity = (BlockEntity)__instance;
+            string treeAttributes = __0["FSAttributes"] is ITreeAttribute saved
+                ? DescribeVariantAttributes(saved) : "missing";
+            string liveAttributes = AccessTools.Property(__instance.GetType(), "VariantAttributes")?.GetValue(__instance)
+                is ITreeAttribute current ? DescribeVariantAttributes(current) : "unavailable";
+            bool? receivedInitialSync = AccessTools.Field(__instance.GetType(), "receivedInitialSync")
+                ?.GetValue(__instance) as bool?;
+            bool hasBlockMesh = AccessTools.Field(__instance.GetType(), "blockMesh")
+                ?.GetValue(__instance) is not null;
+            bool hasAnimationMesh = AccessTools.Field(__instance.GetType(), "ownMesh")
+                ?.GetValue(__instance) is not null;
+            __1.Logger.Notification(
+                $"[OfflineNoSpoil] FoodShelves client sync: block={entity.Block?.Code}, pos={entity.Pos}, " +
+                $"receivedInitialSyncBefore={__state?.ToString() ?? "unknown"}, " +
+                $"receivedInitialSyncAfter={receivedInitialSync?.ToString() ?? "unknown"}, " +
+                $"treeFSAttributes={treeAttributes}, liveFSAttributes={liveAttributes}, " +
+                $"apiReady={entity.Api is not null}, blockMeshPresent={hasBlockMesh}, " +
+                $"animationMeshPresent={hasAnimationMesh}.");
+        }
+        catch (Exception exception)
+        {
+            __1.Logger.Notification($"[OfflineNoSpoil] FoodShelves client sync diagnostic unavailable: {exception.Message}");
+        }
+    }
+
+    private static string DescribeVariantAttributes(ITreeAttribute attributes)
+    {
+        string value = string.Join(",", attributes.Take(8).Select(pair => $"{pair.Key}={pair.Value}"));
+        return $"[{value}{(attributes.Count > 8 ? ",..." : string.Empty)}]";
     }
 
     private static void GetBlockInfoPostfix(
