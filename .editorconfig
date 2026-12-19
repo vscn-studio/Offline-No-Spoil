@@ -1,8 +1,8 @@
 root = true
 
 [*]
-charset = utf-8-bom
-end_of_line = crlf
+charset = utf-8
+end_of_line = lf
 insert_final_newline = true
 indent_style = space
 indent_size = 4
@@ -15,8 +15,5 @@ dotnet_style_qualification_for_property = false:suggestion
 dotnet_style_qualification_for_method = false:suggestion
 dotnet_style_qualification_for_event = false:suggestion
 
-[*.{json,md,yml,yaml}]
+[*.{csproj,props,slnx,json,md,yml,yaml}]
 indent_size = 2
-
-[*.sh]
-end_of_line = lf

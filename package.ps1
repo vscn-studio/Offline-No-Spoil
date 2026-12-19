@@ -4,13 +4,20 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-dotnet build OfflineNoSpoil.slnx --configuration $Configuration
+& (Join-Path $PSScriptRoot "build.ps1") -Configuration $Configuration
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$source = Join-Path $PSScriptRoot "OfflineNoSpoil\bin\$Configuration\Mods\mod"
-$artifactDirectory = Join-Path $PSScriptRoot "artifacts"
-$artifact = Join-Path $artifactDirectory "offlinenospoil-1.6.1-pre.5.zip"
-New-Item -ItemType Directory -Path $artifactDirectory -Force | Out-Null
-if (Test-Path -LiteralPath $artifact) { Remove-Item -LiteralPath $artifact -Force }
-Compress-Archive -Path (Join-Path $source "*") -DestinationPath $artifact -CompressionLevel Optimal
-Write-Output $artifact
+$metadata = Get-Content -LiteralPath (Join-Path $PSScriptRoot "modinfo.json") -Raw | ConvertFrom-Json
+$source = Join-Path $PSScriptRoot "src/OfflineNoSpoil/bin/$Configuration/Mods/mod"
+$dll = Get-Item -LiteralPath (Join-Path $source "VSCNStudio.OfflineNoSpoil.dll")
+$version = ($dll.VersionInfo.ProductVersion -split '\+')[0]
+if ($version -cne $metadata.version) {
+    throw "Assembly version $version does not match modinfo.json version $($metadata.version). Check Directory.Build.props."
+}
+
+$artifacts = Join-Path $PSScriptRoot "artifacts"
+New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
+$archive = Join-Path $artifacts "$($metadata.modid)-$version.zip"
+$files = $dll.FullName, (Join-Path $PSScriptRoot "modinfo.json"), (Join-Path $PSScriptRoot "assets")
+Compress-Archive -LiteralPath $files -DestinationPath $archive -CompressionLevel Optimal -Force
+Write-Output $archive

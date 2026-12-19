@@ -3,5 +3,6 @@ param(
     [string]$Configuration = "Release"
 )
 
-dotnet build OfflineNoSpoil.slnx --configuration $Configuration
+$ErrorActionPreference = "Stop"
+dotnet build (Join-Path $PSScriptRoot "OfflineNoSpoil.slnx") --configuration $Configuration
 exit $LASTEXITCODE

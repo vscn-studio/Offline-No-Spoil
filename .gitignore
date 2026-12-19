@@ -1,9 +1,69 @@
-# Build output
+# .NET builds, test runs and local binaries
+/artifacts/
 [Bb]in/
 [Oo]bj/
-artifacts/
+packages/
+TestResults/
+BenchmarkDotNet.Artifacts/
+coverage/
+*.dll
+*.exe
+*.pdb
+*.so
+*.dylib
+*.nupkg
+*.snupkg
+*.cache
+*.binlog
+*.trx
+*.coverage
+*.coveragexml
 
-# Visual Studio / Rider / VS Code
+# Release archives and reference downloads
+*.[zZ][iI][pP]
+*.7[zZ]
+*.[rR][aA][rR]
+*.tar
+*.gz
+*.tgz
+*.bz2
+*.xz
+*.zst
+/downloads/
+/decomp/
+/tmp/
+/temp/
+
+# Local game data, configuration and crash reports
+VintagestoryData/
+ModConfig/
+/Mods/
+/Logs/
+/Saves/
+/Cache/
+/offlinenospoil.json
+*.vcdbs
+*.db
+*.db-shm
+*.db-wal
+*.dmp
+*.dump
+*.log
+
+# Working documents and local assistant state
+/[dD]ocs/
+/[dD]oc/
+/*.[mM][dD]
+!/README.md
+!/README_en.md
+!/CHANGELOG.md
+/*.docx
+/*.pdf
+[aA][gG][eE][nN][tT][sS].[mM][dD]
+.codex/
+.claude/
+
+# Editors, local environments and temporary files
 .vs/
 .idea/
 .vscode/
@@ -11,31 +71,19 @@ artifacts/
 *.userosscache
 *.suo
 *.sln.docstates
-
-# NuGet and local tooling caches
-packages/
-*.nupkg
-*.snupkg
-TestResults/
-BenchmarkDotNet.Artifacts/
-
-# Local Vintage Story installation paths and generated mod configuration
 .env
 .env.*
-VintagestoryData/
-ModConfig/
-
-# Operating-system files
+!.env.example
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+*.swp
+*.swo
+*~
+~$*
 .DS_Store
 Thumbs.db
 ehthumbs.db
-
-# Temporary files
-*.tmp
-*.temp
-*.log
-~$*
-
-# Local reverse-engineering artifacts
-decomp/
-FoodShelves.dll
+Desktop.ini

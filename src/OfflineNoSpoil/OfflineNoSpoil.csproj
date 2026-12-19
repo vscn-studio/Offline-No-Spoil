@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath>bin/$(Configuration)/Mods/mod</OutputPath>
+    <AssemblyName>VSCNStudio.OfflineNoSpoil</AssemblyName>
+    <RootNamespace>VSCNStudio.OfflineNoSpoil</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="@(GameReference)" Private="false" />
+    <Content Include="../../assets/**/*" Link="assets/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../modinfo.json" Link="modinfo.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

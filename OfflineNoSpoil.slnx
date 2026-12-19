@@ -1,4 +1,8 @@
 <Solution>
-  <Project Path="OfflineNoSpoil/OfflineNoSpoil.csproj" />
-  <Project Path="OfflineNoSpoil.Tests/OfflineNoSpoil.Tests.csproj" />
+  <Folder Name="/src/">
+    <Project Path="src/OfflineNoSpoil/OfflineNoSpoil.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/OfflineNoSpoil.Tests/OfflineNoSpoil.Tests.csproj" />
+  </Folder>
 </Solution>
