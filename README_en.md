@@ -1,6 +1,6 @@
 # Offline No Spoil
 
-**1.6.1-pre.5** · Vintage Story **1.22.0+** · VSCN-Studio
+**1.6.1** · Vintage Story **1.22.0+** · VSCN-Studio
 
 [中文](README.md) · [Changelog](CHANGELOG.md) · [Configuration generator](scripts/offlinenospoil-config-generator.html)
 
@@ -8,7 +8,7 @@ Food in offline players’ hotbars and backpacks stops spoiling by default. Stor
 
 ## Installation and updates
 
-1. Stop the server and back up the world. Place `offlinenospoil-1.6.1-pre.5.zip` in `VintagestoryData/Mods` on the server and every client. Use the same version everywhere and remove older or unpacked copies.
+1. Stop the server and back up the world. Place `offlinenospoil-1.6.1.zip` in `VintagestoryData/Mods` on the server and every client. Use the same version everywhere and remove older or unpacked copies.
 2. Start the server and look for `[OfflineNoSpoil] Loaded.` in `server-main.txt`. The first start creates `VintagestoryData/ModConfig/offlinenospoil.json`.
 3. After editing the server configuration, an administrator with `controlserver` can run `/offlinenospoil reload`. This keeps existing offline records and access policies and leaves completed calculations unchanged. Restart both sides after replacing the mod itself.
 
@@ -27,6 +27,35 @@ Download the [configuration generator](scripts/offlinenospoil-config-generator.h
 For example, if Alex opens an unclaimed chest, closes it and logs out, protection starts. If Sam then opens and closes the chest, the default rules wait for Sam to log out. To keep food spoiling normally on public claims, disable `ProtectPublicClaimContainers`.
 
 Checking a crock empty-handed or using an unsuitable utensil leaves its last user unchanged. Vanilla sealing and recipe multipliers still apply.
+
+### Claim providers
+
+Version 1.6.1 includes vanilla and Claims providers, tested with Claims 4.3.44. The server fills in the following defaults when loading an older configuration. No changes are required if Claims is absent.
+
+```json
+{
+  "ClaimProviders": {
+    "Order": ["claims", "vanilla"],
+    "Vanilla": { "Enabled": true },
+    "Claims": {
+      "Enabled": true,
+      "ProtectionMode": "AuthorizedUsers",
+      "ProtectPublicPlots": false,
+      "ProtectSubPlots": true,
+      "IncludeAllies": true
+    }
+  }
+}
+```
+
+`Order` lists providers in priority order. Disabled and unregistered providers are skipped. The first matching claim determines the rules. Set `["vanilla", "claims"]` to prefer vanilla where both cover the same position. If no provider finds a claim, `ProtectUnclaimedContainers` applies. Overlaps within vanilla still use `ProtectOverlappingClaimContainers`.
+
+- `AuthorizedUsers` is the default for private Claims plots. Storage must be closed and everyone granted use must be offline. Checks cover the owner, mayor, residents, plot groups, friends, subplot members and authorized allies. With `IncludeAllies` off, alliance membership alone does not count. Temporary admin bypasses and wartime access are excluded from standing grants.
+- `LastOpener` requires the last opener to be offline. `WhenUnattended` only requires closed storage. Crock sealing and last successful transfer rules still apply in these modes.
+- `ProtectSubPlots` uses the subplot at the container position. Disabling it leaves subplots at normal spoilage. Plots open to strangers spoil normally by default. Enable both `ProtectPublicPlots` and `ProtectPublicClaimContainers` to use the public fallback rules.
+- Failed lookups, empty private access lists and candidate counts above `MaxClaimPolicyPrincipals` result in normal spoilage. Run `/offlinenospoil reload` after editing. Permission changes do not reconstruct unverified past intervals.
+
+Other land mods can implement `IClaimProvider`, call `OfflineNoSpoilModSystem.RegisterClaimProvider(id, provider)` on the server before world load and add that ID to `Order`. For `Private`, return all authorized UIDs including offline players and any vanilla group IDs. Only `Unclaimed` continues to the next provider. Use `Unprotected` to explicitly keep normal spoilage.
 
 ### FoodShelves compatibility
 
@@ -62,6 +91,7 @@ With `ShowOfflineNoSpoilInfo` enabled, item and container tooltips show server-c
 | `ProtectPublicClaimContainers` | `true` | Allow fallback protection on public claims. |
 | `ProtectOverlappingClaimContainers` | `true` | Allow fallback protection where claims overlap. |
 | `ProtectUnknownClaimContainers` | `true` | Allow fallback protection for unknown claim permissions. |
+| `ClaimProviders` | See above | Provider priority and vanilla and Claims options. See Claim providers above. |
 | `EnableFoodShelvesCompatibility` | `true` | Automatically handle direct transfers, users and doors for seven FoodShelves 3.x container families. |
 | `ShowOfflineNoSpoilInfo` | `true` | Show server-confirmed status in client tooltips. |
 | `PlayerInventorySpoilMultiplier` | `0` | Offline player inventory rate, from 0 (paused) to 1 (normal). |
@@ -109,7 +139,7 @@ With `ShowOfflineNoSpoilInfo` enabled, item and container tooltips show server-c
 
 ## Building and testing
 
-Install .NET SDK 10 or later. Point `VINTAGE_STORY` at the game installation containing `VintagestoryAPI.dll`, `Mods` and `Lib`. Optionally set `FOODSHELVES_TEST_DLL` to the full path of an installed `FoodShelves.dll` to verify the rendering patches.
+Install .NET SDK 10 or later. Point `VINTAGE_STORY` at the game installation containing `VintagestoryAPI.dll`, `Mods` and `Lib`. Optionally set `FOODSHELVES_TEST_DLL` to the full path of an installed `FoodShelves.dll` to verify the rendering patches. Set `CLAIMS_TEST_DLL` to the full path of `claims.dll` extracted from the Claims 4.3.44 ZIP to run plot permission integration tests.
 
 ```powershell
 $env:VINTAGE_STORY = 'D:\Games\VintageStory'
@@ -118,7 +148,7 @@ dotnet run --project tests/OfflineNoSpoil.Tests -c Release --no-build
 ./package.ps1
 ```
 
-On Linux, set the same environment variables and run `sh build.sh` followed by the same test command. Source lives in `src/` and tests in `tests/`. The packaging script checks that the versions in `Directory.Build.props` and `modinfo.json` match and writes `artifacts/offlinenospoil-1.6.1-pre.5.zip`.
+On Linux, set the same environment variables and run `sh build.sh` followed by the same test command. Source lives in `src/` and tests in `tests/`. The packaging script checks that the versions in `Directory.Build.props` and `modinfo.json` match and writes `artifacts/offlinenospoil-1.6.1.zip`.
 
 ## License
 

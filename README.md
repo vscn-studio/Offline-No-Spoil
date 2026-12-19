@@ -1,6 +1,6 @@
 # Offline No Spoil
 
-**1.6.1-pre.5** · Vintage Story **1.22.0+** · VSCN-Studio
+**1.6.1** · Vintage Story **1.22.0+** · VSCN-Studio
 
 [English](README_en.md) · [更新日志 / Changelog](CHANGELOG.md) · [配置生成器](scripts/offlinenospoil-config-generator.html)
 
@@ -8,7 +8,7 @@
 
 ## 安装与更新
 
-1. 停止服务器并备份世界。将 `offlinenospoil-1.6.1-pre.5.zip` 放入服务端和所有客户端的 `VintagestoryData/Mods` 目录。两端版本必须一致，移除旧版和解压副本。
+1. 停止服务器并备份世界。将 `offlinenospoil-1.6.1.zip` 放入服务端和所有客户端的 `VintagestoryData/Mods` 目录。两端版本必须一致，移除旧版和解压副本。
 2. 启动服务器，在 `server-main.txt` 中确认出现 `[OfflineNoSpoil] Loaded.`。首次启动会生成 `VintagestoryData/ModConfig/offlinenospoil.json`。
 3. 修改服务端配置后，拥有 `controlserver` 权限的管理员可执行 `/offlinenospoil reload`。离线记录和访问策略会保留，已结算的时间不会重新计算。更新模组文件后需要重启两端。
 
@@ -27,6 +27,35 @@
 例如，甲打开领地外的箱子后离线，箱子开始受保护。乙打开并关闭箱子后，默认模式下要等乙离线才恢复保护。若希望公共领地的箱子一直正常腐烂，可关闭 `ProtectPublicClaimContainers`。
 
 空手查看陶罐、使用无效餐具或未转移食物都不会改变最后使用者。陶罐的密封和配方倍率仍然生效。
+
+### 领地适配器
+
+1.6.1 内置原版领地和 Claims 适配器，已用 Claims 4.3.44 验证。首次启动会自动补齐旧配置。默认先查 Claims，再查原版。未安装 Claims 时无需修改配置。
+
+```json
+{
+  "ClaimProviders": {
+    "Order": ["claims", "vanilla"],
+    "Vanilla": { "Enabled": true },
+    "Claims": {
+      "Enabled": true,
+      "ProtectionMode": "AuthorizedUsers",
+      "ProtectPublicPlots": false,
+      "ProtectSubPlots": true,
+      "IncludeAllies": true
+    }
+  }
+}
+```
+
+`Order` 从左到右查询，跳过未注册或已禁用的适配器。第一个命中地块的适配器决定规则。两种领地重叠时若想优先采用原版，可改为 `["vanilla", "claims"]`。全部未命中时使用 `ProtectUnclaimedContainers`。原版内部的多领地重叠仍由 `ProtectOverlappingClaimContainers` 控制。
+
+- `AuthorizedUsers` 为 Claims 私人地块的默认模式。容器关闭且有使用权限的玩家全部离线时保护。检查地块所有者、市长、居民、地块组、好友、子地块成员和获准的盟友。关闭 `IncludeAllies` 后，单凭盟友身份不会影响保护。管理员临时绕过和战时临时访问不作为常驻授权。
+- 也可选择 `LastOpener` 或 `WhenUnattended`，分别按最后打开者离线或无人打开判断。陶罐保留首次密封和最后实际使用者规则。
+- `ProtectSubPlots` 默认开启，按容器所在的子地块判断。关闭后子地块正常腐烂。允许陌生人使用的地块默认正常腐烂，需同时开启 `ProtectPublicPlots` 和 `ProtectPublicClaimContainers` 才按公共领地兜底模式处理。
+- 查询异常、没有可确认的授权成员或候选人数超过 `MaxClaimPolicyPrincipals` 时正常腐烂。修改配置后执行 `/offlinenospoil reload`。领地变更不会补算无法确认的历史时间。
+
+其他领地模组可在服务端加载世界前实现 `IClaimProvider`，调用 `OfflineNoSpoilModSystem.RegisterClaimProvider(id, provider)` 并将该 ID 加入 `Order`。`GetClaim` 返回 `Private` 时需列出包括离线玩家在内的授权 UID 和原版组 ID。仅 `Unclaimed` 会继续查询下一项，明确不保护时返回 `Unprotected`。
 
 ### FoodShelves 兼容
 
@@ -58,10 +87,11 @@ FoodShelves 为可选模组。默认自动识别 `jar`、`jarlarge`、`coolingca
 | `Enabled` | `true` | 总开关。 |
 | `ProtectPlayerInventory` | `true` | 是否处理离线玩家库存。倍率由 `PlayerInventorySpoilMultiplier` 控制。 |
 | `ProtectPlacedContainers` | `true` | 已放置容器的保护总开关。 |
-| `ProtectUnclaimedContainers` | `true` | 保护领地外容器。具体规则由 兜底模式决定。 |
-| `ProtectPublicClaimContainers` | `true` | 保护公共领地容器。具体规则由 兜底模式决定。 |
-| `ProtectOverlappingClaimContainers` | `true` | 保护重叠领地容器。具体规则由 兜底模式决定。 |
-| `ProtectUnknownClaimContainers` | `true` | 保护权限无法确认的容器。具体规则由 兜底模式决定。 |
+| `ProtectUnclaimedContainers` | `true` | 保护领地外容器。具体规则由兜底模式决定。 |
+| `ProtectPublicClaimContainers` | `true` | 保护公共领地容器。具体规则由兜底模式决定。 |
+| `ProtectOverlappingClaimContainers` | `true` | 保护重叠领地容器。具体规则由兜底模式决定。 |
+| `ProtectUnknownClaimContainers` | `true` | 保护权限无法确认的容器。具体规则由兜底模式决定。 |
+| `ClaimProviders` | 见上方配置 | 领地查询顺序、原版和 Claims 适配选项，详见上方“领地适配器”。 |
 | `EnableFoodShelvesCompatibility` | `true` | 自动适配 FoodShelves 3.x 七类封闭容器的直接取放、最后使用者和食品舱门状态。无需额外白名单。 |
 | `ShowOfflineNoSpoilInfo` | `true` | 在客户端物品提示中显示 Offline No Spoil 腐烂状态块。 |
 | `PlayerInventorySpoilMultiplier` | `0` | 玩家离线时的库存腐败倍率。`0` 完全跳过、`0.5` 只跳过一半、`1` 正常腐败。 |
@@ -109,7 +139,7 @@ FoodShelves 为可选模组。默认自动识别 `jar`、`jarlarge`、`coolingca
 
 ## 构建与测试
 
-需要 .NET 10 SDK 或更高版本。将 `VINTAGE_STORY` 指向含 `VintagestoryAPI.dll`、`Mods` 和 `Lib` 的游戏安装目录。可选环境变量 `FOODSHELVES_TEST_DLL` 指向实际的 `FoodShelves.dll`，用于额外验证渲染补丁。
+需要 .NET 10 SDK 或更高版本。将 `VINTAGE_STORY` 指向含 `VintagestoryAPI.dll`、`Mods` 和 `Lib` 的游戏安装目录。可选环境变量 `FOODSHELVES_TEST_DLL` 指向实际的 `FoodShelves.dll`，用于额外验证渲染补丁。可将 `CLAIMS_TEST_DLL` 指向从 Claims 4.3.44 ZIP 中解压的 `claims.dll`，运行地块权限集成测试。
 
 ```powershell
 $env:VINTAGE_STORY = 'D:\Games\VintageStory'
@@ -118,7 +148,7 @@ dotnet run --project tests/OfflineNoSpoil.Tests -c Release --no-build
 ./package.ps1
 ```
 
-Linux 下设置相同的环境变量后运行 `sh build.sh`，测试命令相同。源码在 `src/`，测试在 `tests/`。打包脚本校验 `Directory.Build.props` 与 `modinfo.json` 中的版本，生成 `artifacts/offlinenospoil-1.6.1-pre.5.zip`。
+Linux 下设置相同的环境变量后运行 `sh build.sh`，测试命令相同。源码在 `src/`，测试在 `tests/`。打包脚本校验 `Directory.Build.props` 与 `modinfo.json` 中的版本，生成 `artifacts/offlinenospoil-1.6.1.zip`。
 
 ## 许可证
 

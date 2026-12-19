@@ -42,49 +42,18 @@ internal sealed class ContainerAccessPolicy
         out ContainerAccessPolicy? policy,
         out ContainerPolicyFailureReason failureReason)
     {
+        ClaimAccess access = VanillaClaimProvider.Describe(claim, maxPrincipals);
+        if (access.Kind == ClaimKind.Private)
+            return TryCreate(access.PlayerUids, access.GroupIds, maxPrincipals, out policy, out failureReason);
+
         policy = null;
-        failureReason = ContainerPolicyFailureReason.None;
-        if (claim is null)
+        failureReason = access.Kind switch
         {
-            failureReason = ContainerPolicyFailureReason.MissingClaim;
-            return false;
-        }
-        if (claim.AllowUseEveryone)
-        {
-            failureReason = ContainerPolicyFailureReason.PublicClaim;
-            return false;
-        }
-        bool hasPlayerOwner = !string.IsNullOrWhiteSpace(claim.OwnedByPlayerUid) && claim.OwnedByPlayerUid.Length <= 256;
-        bool hasGroupOwner = claim.OwnedByPlayerGroupUid is > 0 and <= int.MaxValue;
-        if (!hasPlayerOwner && !hasGroupOwner)
-        {
-            failureReason = ContainerPolicyFailureReason.MissingOwner;
-            return false;
-        }
-
-        var playerUids = new HashSet<string>(StringComparer.Ordinal);
-        var groupIds = new HashSet<int>();
-        AddPlayer(playerUids, claim.OwnedByPlayerUid);
-        if (hasGroupOwner)
-            groupIds.Add((int)claim.OwnedByPlayerGroupUid);
-
-        if (claim.PermittedPlayerUids is not null)
-        {
-            foreach ((string playerUid, EnumBlockAccessFlags flags) in claim.PermittedPlayerUids)
-            {
-                if ((flags & EnumBlockAccessFlags.Use) != 0) AddPlayer(playerUids, playerUid);
-            }
-        }
-
-        if (claim.PermittedPlayerGroupIds is not null)
-        {
-            foreach ((int groupId, EnumBlockAccessFlags flags) in claim.PermittedPlayerGroupIds)
-            {
-                if (groupId > 0 && (flags & EnumBlockAccessFlags.Use) != 0) groupIds.Add(groupId);
-            }
-        }
-
-        return TryCreate(playerUids, groupIds, maxPrincipals, out policy, out failureReason);
+            ClaimKind.Public => ContainerPolicyFailureReason.PublicClaim,
+            ClaimKind.TooManyPrincipals => ContainerPolicyFailureReason.TooManyPrincipals,
+            _ => claim is null ? ContainerPolicyFailureReason.MissingClaim : ContainerPolicyFailureReason.MissingOwner
+        };
+        return false;
     }
 
     internal static bool TryRestore(
@@ -192,7 +161,7 @@ internal sealed class ContainerAccessPolicy
                GroupIds.SequenceEqual(other.GroupIds);
     }
 
-    private static bool TryCreate(
+    internal static bool TryCreate(
         IEnumerable<string>? playerUids,
         IEnumerable<int>? groupIds,
         int maxPrincipals,
@@ -251,11 +220,6 @@ internal sealed class ContainerAccessPolicy
     private static string ComputeFallbackKey(string scopeKey)
     {
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"F:{scopeKey}")));
-    }
-
-    private static void AddPlayer(HashSet<string> playerUids, string? playerUid)
-    {
-        if (!string.IsNullOrWhiteSpace(playerUid) && playerUid.Length <= 256) playerUids.Add(playerUid);
     }
 
     private static string? NormalizePlayerUid(string? playerUid)

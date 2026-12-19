@@ -7,6 +7,7 @@ using Newtonsoft.Json;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
+using Vintagestory.API.MathTools;
 using Vintagestory.API.Server;
 using Vintagestory.GameContent;
 
@@ -21,6 +22,8 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     private const string StateDataKey = "offlinenospoil-player-state-v1";
     private const int HardMaxStateBytes = 128 * 1024 * 1024;
 
+    private readonly ClaimPolicyResolver claimProviders = new();
+    private ClaimsModProvider? claimsMod;
     private OfflinePlayerTracker tracker = new();
     private AccessPolicyTracker accessPolicyTracker = new();
     private readonly Queue<OfflineNoSpoilContainerBehavior> containerJobs = new();
@@ -112,12 +115,35 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         }
     }
 
+    /// <summary>Register on the server before world load. Add the ID to ClaimProviders.Order to enable it.</summary>
+    public void RegisterClaimProvider(string id, IClaimProvider provider)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        if (id.Trim().Equals("claims", StringComparison.OrdinalIgnoreCase) ||
+            id.Trim().Equals("vanilla", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("This claim provider ID is reserved.", nameof(id));
+        claimProviders.Register(id, provider);
+    }
+
     public override void StartServerSide(ICoreServerAPI api)
     {
         base.StartServerSide(api);
         serverApi = api;
         tooltipServerChannel = api.Network.GetChannel("offlinenospoil.tooltip");
         Config = LoadConfig(api);
+        claimProviders.Register("vanilla", new VanillaClaimProvider(pos => api.World.Claims.Get(pos)));
+        if (api.ModLoader.IsModEnabled("claims"))
+        {
+            claimsMod = new ClaimsModProvider(
+                () =>
+                {
+                    var mod = api.ModLoader.GetModSystem("claims.src.claims");
+                    return mod?.GetType().GetProperty("Api")?.GetValue(mod);
+                },
+                () => Config.ClaimProviders.Claims);
+            claimProviders.Register("claims", claimsMod);
+            api.Logger.Notification("[OfflineNoSpoil] Claims detected. Registered its optional land claim provider.");
+        }
         tracker = new OfflinePlayerTracker(Config);
         accessPolicyTracker = new AccessPolicyTracker(Config);
         reconciler = new PerishReconciler(api, Config);
@@ -177,6 +203,8 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         harmony?.UnpatchAll(HarmonyId);
         harmony = null;
 
+        claimProviders.Clear();
+        claimsMod = null;
         containerJobs.Clear();
         clientApi = null;
         tooltipClientChannel = null;
@@ -287,10 +315,8 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
     internal bool IsPlayerOnline(string playerUid) => tracker.IsOnline(playerUid);
 
     internal bool TryResolveContainerPolicy(
-        Vintagestory.API.MathTools.BlockPos position,
-        string? lastOpenerUid,
-        out ContainerAccessPolicy? policy,
-        out AccessPolicySnapshot snapshot)
+        BlockPos position, string? lastUserUid, bool? crockUsed,
+        out ContainerAccessPolicy? policy, out AccessPolicySnapshot snapshot)
     {
         policy = null;
         snapshot = default;
@@ -298,84 +324,20 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
 
         try
         {
-            LandClaim[] claims = serverApi.World.Claims.Get(position) ?? Array.Empty<LandClaim>();
-            if (!TryCreateContainerPolicy(position, claims, lastOpenerUid, out policy, out ContainerPolicyFailureReason policyFailure))
-            {
-                if (policyFailure != ContainerPolicyFailureReason.None)
-                    WarnOnce($"policy-create:{position}:{policyFailure}", $"Container protection policy could not be created at {position}: {policyFailure}. The container will use normal perish rates.");
-                return false;
-            }
-            ContainerAccessPolicy resolvedPolicy = policy!;
-            bool online = HasAuthorizedPlayerOnline(resolvedPolicy);
-            if (!accessPolicyTracker.EnsurePolicy(resolvedPolicy, CurrentHours, online, out AccessPolicyEnsureFailureReason ensureFailure))
-            {
-                WarnOnce($"policy-capacity:{resolvedPolicy.Key}:{ensureFailure}", $"Container protection policy capacity was reached ({ensureFailure}) at {position}. The container will use normal perish rates until capacity is available.");
-                return false;
-            }
-            return accessPolicyTracker.TryGetCurrentSnapshot(resolvedPolicy.Key, CurrentHours, out snapshot);
-        }
-        catch (Exception exception)
-        {
-            WarnOnce($"claim:{position}", $"Failed to resolve container protection at {position}; affected containers will use normal perish rates: {exception.Message}");
-            policy = null;
-            snapshot = default;
-            return false;
-        }
-    }
-
-    internal bool TryResolveCrockPolicy(
-        Vintagestory.API.MathTools.BlockPos position,
-        string? lastUserUid,
-        bool hasBeenUsed,
-        bool isSealed,
-        out ContainerAccessPolicy? policy,
-        out AccessPolicySnapshot snapshot)
-    {
-        policy = null;
-        snapshot = default;
-        if (serverApi is null || (!hasBeenUsed && !isSealed)) return false;
-
-        try
-        {
-            LandClaim[] claims = serverApi.World.Claims.Get(position) ?? Array.Empty<LandClaim>();
-            bool created = false;
-            ContainerPolicyFailureReason failureReason = ContainerPolicyFailureReason.None;
-            if (claims.Length == 1)
-            {
-                created = ContainerAccessPolicy.TryCreate(
-                    claims[0], Config.MaxClaimPolicyPrincipals, out policy, out failureReason);
-                if (!created && failureReason == ContainerPolicyFailureReason.TooManyPrincipals)
-                {
-                    WarnOnce($"crock-policy:{position}:{failureReason}",
-                        $"Crock claim policy could not be created at {position}: {failureReason}. It will use normal perish rates.");
-                    return false;
-                }
-            }
-
-            if (!created)
-            {
-                if (!ShouldProtectFallbackContainer(claims)) return false;
-                created = hasBeenUsed
-                    ? ContainerAccessPolicy.TryCreateFallback(GetFallbackScopeKey(position), lastUserUid, out policy)
-                    : ContainerAccessPolicy.TryCreateUnattendedFallback(GetFallbackScopeKey(position), out policy);
-            }
-            if (!created || policy is null) return false;
-
+            if (!claimProviders.TryResolve(Config, position, lastUserUid, crockUsed, IsFoodShelvesContainer, WarnOnce, out policy)
+                || policy is null) return false;
             bool online = HasAuthorizedPlayerOnline(policy);
-            if (!accessPolicyTracker.EnsurePolicy(policy, CurrentHours, online, out AccessPolicyEnsureFailureReason failure))
+            if (!accessPolicyTracker.EnsurePolicy(policy, CurrentHours, online, out var failure))
             {
-                WarnOnce($"crock-policy:{position}:{failure}",
-                    $"Crock protection policy could not be established at {position}: {failure}. It will use normal perish rates.");
+                WarnOnce($"policy-capacity:{failure}", $"Container protection policy capacity was reached ({failure}) at {position}. Using normal spoilage until capacity is available.");
                 return false;
             }
             return accessPolicyTracker.TryGetCurrentSnapshot(policy.Key, CurrentHours, out snapshot);
         }
         catch (Exception exception)
         {
-            WarnOnce($"crock-policy:{position}",
-                $"Failed to resolve crock protection at {position}; it will use normal perish rates: {exception.Message}");
+            WarnOnce("claim-policy", $"Failed to resolve container protection at {position}. Using normal spoilage. {exception.Message}");
             policy = null;
-            snapshot = default;
             return false;
         }
     }
@@ -593,6 +555,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         {
             OfflineNoSpoilConfig reloaded = LoadConfig(serverApi);
             Config = reloaded;
+            claimsMod?.ClearCache();
             tracker.Reconfigure(reloaded);
             accessPolicyTracker.Reconfigure(reloaded);
             reconciler = new PerishReconciler(serverApi, reloaded);
@@ -623,6 +586,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         catch (Exception exception)
         {
             Config = previous;
+            claimsMod?.ClearCache();
             serverApi.Logger.Error($"[OfflineNoSpoil] Failed to reload configuration; keeping the previous configuration. {exception}");
             return TextCommandResult.Error("Offline No Spoil configuration reload failed; previous settings remain active.");
         }
@@ -829,6 +793,7 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
 
     private void OnServerTick(float deltaTime)
     {
+        claimsMod?.ClearCache();
         if (++groupRefreshTicks >= 20)
         {
             groupRefreshTicks = 0;
@@ -1322,50 +1287,6 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
             .ToArray();
     }
 
-    private bool TryCreateContainerPolicy(
-        Vintagestory.API.MathTools.BlockPos position,
-        LandClaim[] claims,
-        string? lastOpenerUid,
-        out ContainerAccessPolicy? policy,
-        out ContainerPolicyFailureReason failureReason)
-    {
-        policy = null;
-        failureReason = ContainerPolicyFailureReason.None;
-        if (claims.Length == 1)
-        {
-            if (ContainerAccessPolicy.TryCreate(claims[0], Config.MaxClaimPolicyPrincipals, out policy, out failureReason)) return true;
-
-            // Public and structurally incomplete claims deliberately use the last-opener policy.
-            // A private claim that exceeds the configured principal limit must not silently change semantics.
-            if (failureReason == ContainerPolicyFailureReason.TooManyPrincipals) return false;
-        }
-
-        if (!ShouldProtectFallbackContainer(claims)) return false;
-        bool unattended = string.Equals(Config.FallbackContainerProtectionMode, "WhenUnattended", StringComparison.OrdinalIgnoreCase)
-            // FoodShelves sealed containers need an initial policy before the
-            // first interaction; once used, lastOpenerUid is recorded normally.
-            || (lastOpenerUid is null && IsFoodShelvesContainer(position));
-        bool created = unattended
-            ? ContainerAccessPolicy.TryCreateUnattendedFallback(GetFallbackScopeKey(position), out policy)
-            : ContainerAccessPolicy.TryCreateFallback(GetFallbackScopeKey(position), lastOpenerUid, out policy);
-        if (created)
-        {
-            failureReason = ContainerPolicyFailureReason.None;
-            return true;
-        }
-
-        failureReason = ContainerPolicyFailureReason.InvalidFallback;
-        return false;
-    }
-
-    private bool ShouldProtectFallbackContainer(LandClaim[] claims)
-    {
-        if (claims.Length == 0) return Config.ProtectUnclaimedContainers;
-        if (claims.Length > 1) return Config.ProtectOverlappingClaimContainers;
-        if (claims[0].AllowUseEveryone) return Config.ProtectPublicClaimContainers;
-        return Config.ProtectUnknownClaimContainers;
-    }
-
     private bool IsFoodShelvesContainer(Vintagestory.API.MathTools.BlockPos position)
     {
         try
@@ -1378,11 +1299,6 @@ public sealed class OfflineNoSpoilModSystem : ModSystem
         {
             return false;
         }
-    }
-
-    private static string GetFallbackScopeKey(Vintagestory.API.MathTools.BlockPos position)
-    {
-        return position.ToString();
     }
 
     private void RemoveDisconnectedViewer(string playerUid)

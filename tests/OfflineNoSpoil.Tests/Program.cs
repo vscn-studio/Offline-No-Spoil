@@ -13,6 +13,9 @@ var tests = new (string Name, Action Run)[]
     ("offline tracker capacity and ttl", TestOfflineTrackerCapacityAndTtl),
     ("offline tracker persistence", TestOfflineTrackerPersistence),
     ("land claim access policy", TestLandClaimAccessPolicy),
+    ("claim provider priority and configuration", ClaimProviderTests.Routing),
+    ("claim fallback and failure isolation", ClaimProviderTests.Fallback),
+    ("claim permission changes and persistence", ClaimProviderTests.Permissions),
     ("fallback access policy", TestFallbackAccessPolicy),
     ("policy failure reasons", TestPolicyFailureReasons),
     ("access policy tracker", TestAccessPolicyTracker),
@@ -38,6 +41,12 @@ var tests = new (string Name, Action Run)[]
     ("actual perish cap", TestActualPerishCap),
     ("configuration limits", TestConfigurationLimits)
 };
+
+if (Environment.GetEnvironmentVariable("CLAIMS_TEST_DLL") is { Length: > 0 } dll)
+{
+    ClaimProviderTests.InstalledClaims(dll);
+    Console.WriteLine("PASS Claims installed DLL plot, city, allies and subplot permissions");
+}
 
 foreach ((string name, Action run) in tests)
 {

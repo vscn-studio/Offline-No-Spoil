@@ -539,21 +539,18 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
             Blockentity.MarkDirty(false);
         }
 
-        if (!EnsureCurrentPolicy(out AccessPolicySnapshot snapshot, out _))
-        {
-            if (player is IServerPlayer failedServerPlayer)
-                SendTooltip(failedServerPlayer, default, false);
-            return;
-        }
+        // Keep tracking viewers if a provider recovers or a public plot changes
+        // permissions while this inventory is still open.
+        bool available = EnsureCurrentPolicy(out AccessPolicySnapshot snapshot, out _);
         bool wasExposed = HasActiveExposure;
         if (activeViewers.Add(player.PlayerUID))
         {
             modSystem.RegisterViewer(player.PlayerUID, this);
-            if (!wasExposed)
+            if (available && !wasExposed)
                 viewerStartProtectedHours = snapshot.TotalProtectedHours;
-            RequestReconcile();
+            if (available) RequestReconcile();
         }
-        if (player is IServerPlayer serverPlayer) SendTooltip(serverPlayer, snapshot, true);
+        if (player is IServerPlayer serverPlayer) SendTooltip(serverPlayer, snapshot, available);
     }
 
     private void OnInventoryClosed(IPlayer player)
@@ -593,9 +590,9 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         policyChanged = false;
         nextPolicyValidationMilliseconds = Environment.TickCount64 + PolicyValidationIntervalMilliseconds;
         if (modSystem is null ||
-            !(IsCrock
-                ? modSystem.TryResolveCrockPolicy(Pos, lastOpenerUid, crockUsed, ((BlockEntityCrock)Blockentity).Sealed, out ContainerAccessPolicy? policy, out AccessPolicySnapshot current)
-                : modSystem.TryResolveContainerPolicy(Pos, lastOpenerUid, out policy, out current)))
+            (IsCrock && !CrockUseRules.ShouldHaveProtectionPolicy(crockUsed, ((BlockEntityCrock)Blockentity).Sealed)) ||
+            !modSystem.TryResolveContainerPolicy(Pos, lastOpenerUid, IsCrock ? crockUsed : null,
+                out ContainerAccessPolicy? policy, out AccessPolicySnapshot current))
         {
             bool hadPolicy = !string.IsNullOrEmpty(accessPolicyKey) || hasBaseline;
             ClearPolicy();
@@ -637,15 +634,8 @@ public sealed class OfflineNoSpoilContainerBehavior : BlockEntityBehavior
         }
 
         protectionDisabled = false;
-        if (!EnsureCurrentPolicy(out AccessPolicySnapshot snapshot, out _))
-        {
-            if (IsCrock && !CrockUseRules.ShouldHaveProtectionPolicy(crockUsed, ((BlockEntityCrock)Blockentity).Sealed))
-                return;
-            protectionDisabled = true;
-            return;
-        }
-
-        RequestReconcile();
+        // A missing or unavailable policy may become valid on the next permission check.
+        if (EnsureCurrentPolicy(out _, out _)) RequestReconcile();
     }
 
     private bool TryGetSnapshot(out AccessPolicySnapshot snapshot)

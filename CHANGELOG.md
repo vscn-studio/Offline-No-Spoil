@@ -1,8 +1,20 @@
 # 更新日志 / Changelog
 
-本文记录 1.0.0 至 1.6.1-pre.5 的更新。日期采用版本提交日期。1.1.0 和 1.6.1-pre.4 没有独立的版本提交，沿用原更新日志日期。
+本文记录 1.0.0 至 1.6.1 的更新。日期采用版本提交日期。1.1.0 和 1.6.1-pre.4 没有独立的版本提交，沿用原更新日志日期。
 
 Dates follow the version commits. The original dates are retained for 1.1.0 and 1.6.1-pre.4, which had no separate version commits.
+
+## 1.6.1 — 2026-12-20
+
+**中文**
+- 新增可配置的领地适配器，内置原版和 Claims 4.3.44 支持。普通容器、陶罐和 FoodShelves 共用领地判断，未安装 Claims 时自动跳过。
+- Claims 可按授权成员、最后打开者或无人使用判断，支持子地块、地块组、好友、盟友和公共地块。通过 `ClaimProviders` 调整查询优先级和保护范围，支持热重载。
+- 配置生成器支持导入和导出领地设置。其他领地模组可通过 `IClaimProvider` 注册适配器。
+
+**English**
+- Added configurable claim providers for vanilla and Claims 4.3.44. Regular storage, crocks and FoodShelves share the same lookup. Claims is optional.
+- Claims supports authorized users, last opener and unattended modes, including subplots, plot groups, friends, allies and public plots. Configure priority and coverage in `ClaimProviders` and reload without restarting.
+- The configuration generator imports and exports provider settings. Other land mods can register an `IClaimProvider`.
 
 ## 1.6.1-pre.5 — 2026-10-17
 

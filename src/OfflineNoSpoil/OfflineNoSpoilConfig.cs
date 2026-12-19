@@ -13,6 +13,7 @@ public sealed class OfflineNoSpoilConfig
     public bool ProtectPublicClaimContainers { get; set; } = true;
     public bool ProtectOverlappingClaimContainers { get; set; } = true;
     public bool ProtectUnknownClaimContainers { get; set; } = true;
+    public ClaimProviderConfig ClaimProviders { get; set; } = new();
     public bool EnableFoodShelvesCompatibility { get; set; } = true;
     public bool ShowOfflineNoSpoilInfo { get; set; } = true;
     public float PlayerInventorySpoilMultiplier { get; set; } = 0f;
@@ -74,6 +75,17 @@ public sealed class OfflineNoSpoilConfig
 
     internal void Validate()
     {
+        ClaimProviders ??= new();
+        ClaimProviders.Vanilla ??= new();
+        ClaimProviders.Claims ??= new();
+        ClaimProviders.Order = NormalizeValues(ClaimProviders.Order, 32);
+        if (ClaimProviders.Order.Length == 0) ClaimProviders.Order = ["claims", "vanilla"];
+        ClaimProviders.Claims.ProtectionMode = ClaimProviders.Claims.ProtectionMode?.Trim().ToLowerInvariant() switch
+        {
+            "lastopener" => "LastOpener",
+            "whenunattended" => "WhenUnattended",
+            _ => "AuthorizedUsers"
+        };
         PlayerInventorySpoilMultiplier = ClampMultiplier(PlayerInventorySpoilMultiplier);
         ContainerSpoilMultiplier = ClampMultiplier(ContainerSpoilMultiplier);
         MaxSpoilageHours = ValidateOptionalHours(MaxSpoilageHours);
@@ -137,4 +149,26 @@ public sealed class OfflineNoSpoilConfig
             .Take(limit)
             .ToArray();
     }
+}
+
+public sealed class ClaimProviderConfig
+{
+    [Newtonsoft.Json.JsonProperty(ObjectCreationHandling = Newtonsoft.Json.ObjectCreationHandling.Replace)]
+    public string[] Order { get; set; } = ["claims", "vanilla"];
+    public VanillaClaimOptions Vanilla { get; set; } = new();
+    public ClaimsOptions Claims { get; set; } = new();
+}
+
+public sealed class VanillaClaimOptions
+{
+    public bool Enabled { get; set; } = true;
+}
+
+public sealed class ClaimsOptions
+{
+    public bool Enabled { get; set; } = true;
+    public string ProtectionMode { get; set; } = "AuthorizedUsers";
+    public bool ProtectPublicPlots { get; set; }
+    public bool ProtectSubPlots { get; set; } = true;
+    public bool IncludeAllies { get; set; } = true;
 }
